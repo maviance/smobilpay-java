@@ -1,6 +1,8 @@
 package org.maviance.smobilpay.api;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.maviance.smobilpay.WireMockTestBase;
 import org.maviance.smobilpay.model.Account;
 import org.maviance.smobilpay.model.PaymentStatus;
@@ -76,6 +78,45 @@ class VerifyApiTest extends WireMockTestBase {
         assertThat(result.get(0).ptn()).isEqualTo("PTN-1");
         assertThat(result.get(0).status()).isEqualTo(PaymentStatusType.SUCCESS);
         wireMock.verify(getRequestedFor(urlEqualTo("/v2/verifytx?ptn=PTN-1")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "PENDING, PENDING",
+            "SUCCESS, SUCCESS",
+            "ERRORED, ERRORED",
+            "REVERSED, REVERSED",
+            "DEBITED, DEBITED",
+            "INPROCESS, INPROCESS",
+            "UNDERINVESTIGATION, UNDERINVESTIGATION",
+            "ERROREDREFUNDED, ERROREDREFUNDED",
+            "SOMETHING_NEW, UNKNOWN"})
+    void verifyTransactionReadsEveryStatus(String wireStatus, String expected) {
+        wireMock.stubFor(get(urlEqualTo("/v2/verifytx?ptn=PTN-1"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(paymentStatusJson("PTN-1", wireStatus))));
+
+        assertThat(client.verify().verifyTransaction("PTN-1", null).get(0).status()).hasToString(expected);
+    }
+
+    @Test
+    void verifyTransactionReadsNullsAndExactMoney() {
+        wireMock.stubFor(get(urlEqualTo("/v2/verifytx?ptn=PTN-1"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("[{\"ptn\":\"PTN-1\",\"timestamp\":\"2026-05-02 08:34:12\","
+                                + "\"clearingDate\":null,\"trid\":null,\"pin\":null,\"tag\":null,"
+                                + "\"payItemId\":null,\"errorCode\":null,\"status\":\"PENDING\","
+                                + "\"priceLocalCur\":\"16777217.00\",\"priceSystemCur\":\"25577.12\","
+                                + "\"commission\":{\"earnings\":12.35,\"currency\":\"XAF\"}}]")));
+
+        PaymentStatus status = client.verify().verifyTransaction("PTN-1", null).get(0);
+
+        assertThat(status.priceLocalCur()).isEqualTo(new BigDecimal("16777217.00"));
+        assertThat(status.priceSystemCur()).isEqualTo(new BigDecimal("25577.12"));
+        assertThat(status.commission().earnings()).isEqualTo(new BigDecimal("12.35"));
+        assertThat(status.trid()).isNull();
     }
 
     @Test

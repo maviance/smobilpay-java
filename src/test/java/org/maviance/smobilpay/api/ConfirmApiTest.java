@@ -1,6 +1,8 @@
 package org.maviance.smobilpay.api;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.maviance.smobilpay.SmobilpayApiException;
 import org.maviance.smobilpay.WireMockTestBase;
 import org.maviance.smobilpay.model.CollectionRequest;
@@ -8,6 +10,7 @@ import org.maviance.smobilpay.model.CollectionResponse;
 import org.maviance.smobilpay.model.PaymentStatusType;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -73,6 +76,30 @@ class ConfirmApiTest extends WireMockTestBase {
 
         assertThat(response.priceLocalCur()).isEqualTo(new BigDecimal("16777217.00"));
         assertThat(response.priceSystemCur()).isEqualTo(new BigDecimal("25577.12"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "2026-05-02T08:34:12Z",
+            "2026-05-02T09:34:12+01:00",
+            "2026-05-02T08:34:12+0000",
+            "2026-05-02T08:34:12",
+            "2026-05-02 08:34:12"})
+    void collectReadsTimestampsWithAndWithoutOffset(String timestamp) {
+        stubCollect("{\"ptn\":\"PTN-1\",\"timestamp\":\"" + timestamp + "\"}");
+
+        assertThat(client.confirm().collect(anyRequest()).timestamp())
+                .isEqualTo(OffsetDateTime.parse("2026-05-02T08:34:12Z"));
+    }
+
+    @Test
+    void collectReadsStatusItDoesNotKnow() {
+        stubCollect("{\"ptn\":\"PTN-1\",\"status\":\"SOMETHING_NEW\"}");
+
+        CollectionResponse response = client.confirm().collect(anyRequest());
+
+        assertThat(response.ptn()).isEqualTo("PTN-1");
+        assertThat(response.status()).hasToString("UNKNOWN");
     }
 
     private static CollectionRequest anyRequest() {
