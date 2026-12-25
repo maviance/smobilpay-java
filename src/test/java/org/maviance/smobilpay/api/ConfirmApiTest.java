@@ -1,16 +1,25 @@
 package org.maviance.smobilpay.api;
 
+import com.github.tomakehurst.wiremock.http.Fault;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.maviance.smobilpay.SmobilpayApiException;
+import org.maviance.smobilpay.SmobilpayAuthException;
+import org.maviance.smobilpay.SmobilpayClient;
+import org.maviance.smobilpay.SmobilpayConfig;
 import org.maviance.smobilpay.SmobilpayException;
+import org.maviance.smobilpay.SmobilpayTimeoutException;
 import org.maviance.smobilpay.WireMockTestBase;
 import org.maviance.smobilpay.model.CollectionRequest;
 import org.maviance.smobilpay.model.CollectionResponse;
 import org.maviance.smobilpay.model.PaymentStatusType;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -104,13 +113,79 @@ class ConfirmApiTest extends WireMockTestBase {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "null", "{}", "{\"ptn\":null}", "{\"ptn\":\" \"}", "{\"respCode\":40602}"})
+    @ValueSource(strings = {"", "null", "{}", "{\"ptn\":null}", "{\"ptn\":\" \"}", "{\"respCode\":40602}",
+            "<html>OK</html>", "{\"ptn\":\"PTN-1\",\"stat"})
     void collectRejectsSuccessWithoutPtn(String body) {
         stubCollect(body);
 
         assertThatThrownBy(() -> client.confirm().collect(anyRequest()))
-                .isInstanceOf(SmobilpayException.class);
+                .isInstanceOf(SmobilpayException.class)
+                .hasMessageContaining("may have been executed");
         wireMock.verify(1, postRequestedFor(urlEqualTo("/v2/collectstd")));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Fault.class)
+    void collectOverABrokenConnectionSaysThePaymentMayHaveBeenExecuted(Fault fault) {
+        wireMock.stubFor(post(urlPathEqualTo("/v2/collectstd")).willReturn(aResponse().withFault(fault)));
+
+        assertThatThrownBy(() -> client.confirm().collect(anyRequest()))
+                .isExactlyInstanceOf(SmobilpayException.class)
+                .hasMessageContaining("may have been executed")
+                .hasCauseInstanceOf(IOException.class);
+        // The payment must not be sent a second time behind the caller's back.
+        wireMock.verify(1, postRequestedFor(urlEqualTo("/v2/collectstd")));
+    }
+
+    @Test
+    void collectTimeoutSaysThePaymentMayHaveBeenExecuted() {
+        try (SmobilpayClient impatient = clientWithShortTimeout()) {
+            impatient.tokens().accessToken();
+            wireMock.stubFor(post(urlPathEqualTo("/v2/collectstd"))
+                    .willReturn(aResponse().withStatus(200).withFixedDelay(3000)));
+
+            assertThatThrownBy(() -> impatient.confirm().collect(anyRequest()))
+                    .isInstanceOf(SmobilpayTimeoutException.class)
+                    .hasMessageContaining("may have been executed")
+                    .hasCauseInstanceOf(HttpTimeoutException.class);
+        }
+    }
+
+    @Test
+    void failedTokenCallDoesNotSuggestThatThePaymentWasExecuted() {
+        wireMock.stubFor(post(urlEqualTo("/oauth/token")).willReturn(aResponse().withStatus(503)));
+        assertThatThrownBy(() -> client.confirm().collect(anyRequest()))
+                .isInstanceOf(SmobilpayAuthException.class)
+                .satisfies(t -> assertThat(t.getMessage()).doesNotContain("executed"));
+
+        wireMock.stubFor(post(urlEqualTo("/oauth/token"))
+                .willReturn(aResponse().withStatus(200).withFixedDelay(3000)));
+        try (SmobilpayClient impatient = clientWithShortTimeout()) {
+            assertThatThrownBy(() -> impatient.confirm().collect(anyRequest()))
+                    .isInstanceOf(SmobilpayTimeoutException.class)
+                    .satisfies(t -> assertThat(t.getMessage()).doesNotContain("executed"));
+        }
+        wireMock.verify(0, postRequestedFor(urlEqualTo("/v2/collectstd")));
+    }
+
+    @Test
+    void failedTokenRefreshAfterARejectedCollectDoesNotSuggestThatThePaymentWasExecuted() {
+        client.tokens().accessToken();
+        wireMock.stubFor(post(urlEqualTo("/oauth/token")).willReturn(aResponse().withStatus(503)));
+        wireMock.stubFor(post(urlPathEqualTo("/v2/collectstd")).willReturn(aResponse().withStatus(401)));
+
+        assertThatThrownBy(() -> client.confirm().collect(anyRequest()))
+                .isInstanceOf(SmobilpayAuthException.class)
+                .satisfies(t -> assertThat(t.getMessage()).doesNotContain("executed"));
+        wireMock.verify(1, postRequestedFor(urlEqualTo("/v2/collectstd")));
+    }
+
+    private SmobilpayClient clientWithShortTimeout() {
+        return SmobilpayClient.create(SmobilpayConfig.builder()
+                .baseUrl("http://localhost:" + wireMock.port())
+                .credentials(PUBLIC_KEY, SECRET_KEY)
+                .requestTimeout(Duration.ofMillis(500))
+                .build());
     }
 
     @Test

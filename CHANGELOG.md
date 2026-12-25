@@ -53,8 +53,9 @@ release jumps from the `1.x` line directly to `3.2.0`.
 - **Redirects are never followed.** A custom `HttpClient` that follows them is
   rejected.
 - `collect()` and `quote()` throw when a success response has no `ptn` or
-  `quoteId`. When `collect()` fails with HTTP 408 or 5xx, the message says that
-  the payment may have been executed and must be looked up by `trid` first.
+  `quoteId`. When the answer to `collect()` is lost or unusable, or is HTTP 408
+  or 5xx, the message says that the payment may have been executed and must be
+  looked up by `trid` first.
 - `verifyServiceNumber()` throws when the response is neither true nor false.
 - Date-times without an offset are read as UTC.
 

@@ -19,18 +19,15 @@ public final class SmobilpayApiException extends SmobilpayException {
     private final String rawBody;
 
     public SmobilpayApiException(int httpStatus, ApiError error, String rawBody) {
-        super(buildMessage(httpStatus, error, rawBody));
+        this("", httpStatus, error, rawBody);
+    }
+
+    /** Puts {@code hint} in front of the message. */
+    public SmobilpayApiException(String hint, int httpStatus, ApiError error, String rawBody) {
+        super(hint + buildMessage(httpStatus, error, rawBody));
         this.httpStatus = httpStatus;
         this.error = error;
         this.rawBody = rawBody;
-    }
-
-    /** Same error as {@code cause}, with a message that says more about the failed call. */
-    public SmobilpayApiException(String message, SmobilpayApiException cause) {
-        super(message, cause);
-        this.httpStatus = cause.httpStatus;
-        this.error = cause.error;
-        this.rawBody = cause.rawBody;
     }
 
     public int httpStatus() {

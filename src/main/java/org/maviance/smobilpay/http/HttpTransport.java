@@ -62,7 +62,7 @@ public final class HttpTransport {
     }
 
     public <T> T get(String path, QueryParams query, Class<T> type) {
-        return execute(bearer -> authedRequestBuilder(bearer, path, query).GET().build(), type);
+        return execute(bearer -> authedRequestBuilder(bearer, path, query).GET().build(), type, "");
     }
 
     public <T> T get(String path, QueryParams query, TypeReference<T> type) {
@@ -70,11 +70,20 @@ public final class HttpTransport {
     }
 
     public <T> T post(String path, Object body, Class<T> type) {
+        return post(path, body, type, "");
+    }
+
+    /**
+     * @param unclearHint put in front of the error message when the request was
+     *                    sent but the server may still have executed it: no usable
+     *                    answer, a 408 or a 5xx
+     */
+    public <T> T post(String path, Object body, Class<T> type, String unclearHint) {
         String json = writeJson(body);
         return execute(bearer -> authedRequestBuilder(bearer, path, QueryParams.of())
                 .header(HDR_CONTENT_TYPE, CT_JSON)
                 .POST(HttpRequest.BodyPublishers.ofString(json))
-                .build(), type);
+                .build(), type, unclearHint);
     }
 
     /**
@@ -101,6 +110,10 @@ public final class HttpTransport {
 
     /** Raw send (no auth header). Used by the OAuth token manager. */
     public HttpResponse<String> sendRaw(HttpRequest request) {
+        return sendRaw(request, "");
+    }
+
+    private HttpResponse<String> sendRaw(HttpRequest request, String unclearHint) {
         try {
             return send(httpClient, request, config.requestTimeout());
         } catch (HttpTimeoutException e) {
@@ -109,12 +122,12 @@ public final class HttpTransport {
             // distinguish a timeout from other transport failures.
             Duration timeout = config.requestTimeout();
             throw new SmobilpayTimeoutException(
-                    "Request timed out after " + timeout + ": " + e.getMessage(), timeout, e);
+                    unclearHint + "Request timed out after " + timeout + ": " + e.getMessage(), timeout, e);
         } catch (IOException e) {
-            throw new SmobilpayException("HTTP transport error: " + e.getMessage(), e);
+            throw new SmobilpayException(unclearHint + "HTTP transport error: " + e.getMessage(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new SmobilpayException("Interrupted while sending HTTP request", e);
+            throw new SmobilpayException(unclearHint + "Interrupted while sending HTTP request", e);
         }
     }
 
@@ -149,13 +162,13 @@ public final class HttpTransport {
         }
     }
 
-    private <T> T execute(Function<String, HttpRequest> request, Class<T> type) {
-        HttpResponse<String> resp = sendWithReauth(request);
-        return readJson(resp.body(), type);
+    private <T> T execute(Function<String, HttpRequest> request, Class<T> type, String unclearHint) {
+        HttpResponse<String> resp = sendWithReauth(request, unclearHint);
+        return readJson(resp.body(), type, unclearHint);
     }
 
     private <T> T execute(Function<String, HttpRequest> request, TypeReference<T> type) {
-        HttpResponse<String> resp = sendWithReauth(request);
+        HttpResponse<String> resp = sendWithReauth(request, "");
         return readJsonRef(resp.body(), type);
     }
 
@@ -170,17 +183,17 @@ public final class HttpTransport {
      * POSTs. The retry is bounded to one attempt; a persistent 401 (e.g. a
      * restricted endpoint) falls through to {@link #checkSuccess}.
      */
-    private HttpResponse<String> sendWithReauth(Function<String, HttpRequest> request) {
+    private HttpResponse<String> sendWithReauth(Function<String, HttpRequest> request, String unclearHint) {
         String bearer = tokenManager.accessToken();
-        HttpResponse<String> resp = sendRaw(request.apply(bearer));
+        HttpResponse<String> resp = sendRaw(request.apply(bearer), unclearHint);
         if (resp.statusCode() == 401) {
-            resp = sendRaw(request.apply(tokenManager.replaceRejected(bearer)));
+            resp = sendRaw(request.apply(tokenManager.replaceRejected(bearer)), unclearHint);
         }
-        checkSuccess(resp);
+        checkSuccess(resp, unclearHint);
         return resp;
     }
 
-    private void checkSuccess(HttpResponse<String> resp) {
+    private void checkSuccess(HttpResponse<String> resp, String unclearHint) {
         int status = resp.statusCode();
         if (status >= 200 && status < 300) {
             return;
@@ -194,17 +207,18 @@ public final class HttpTransport {
                 // body wasn't an Error envelope — keep raw for diagnostics
             }
         }
-        throw new SmobilpayApiException(status, error, body);
+        boolean unclear = status == 408 || status >= 500;
+        throw new SmobilpayApiException(unclear ? unclearHint : "", status, error, body);
     }
 
-    private <T> T readJson(String body, Class<T> type) {
+    private <T> T readJson(String body, Class<T> type, String unclearHint) {
         if (type == Void.class || type == void.class) {
             return null;
         }
         try {
             return jsonMapper.readValue(body, type);
         } catch (IOException e) {
-            throw new SmobilpayException("Failed to parse response body: " + e.getMessage(), e);
+            throw new SmobilpayException(unclearHint + "Failed to parse response body: " + e.getMessage(), e);
         }
     }
 

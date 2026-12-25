@@ -1,6 +1,5 @@
 package org.maviance.smobilpay.api;
 
-import org.maviance.smobilpay.SmobilpayApiException;
 import org.maviance.smobilpay.SmobilpayException;
 import org.maviance.smobilpay.http.HttpTransport;
 import org.maviance.smobilpay.model.CollectionRequest;
@@ -39,15 +38,8 @@ public final class ConfirmApi {
      */
     public CollectionResponse collect(CollectionRequest request) {
         Objects.requireNonNull(request, "request");
-        CollectionResponse response;
-        try {
-            response = transport.post("/v2/collectstd", request, CollectionResponse.class);
-        } catch (SmobilpayApiException e) {
-            if (e.httpStatus() == 408 || e.httpStatus() >= 500) {
-                throw new SmobilpayApiException(MAY_HAVE_EXECUTED + e.getMessage(), e);
-            }
-            throw e;
-        }
+        CollectionResponse response = transport.post(
+                "/v2/collectstd", request, CollectionResponse.class, MAY_HAVE_EXECUTED);
         if (response == null || response.ptn() == null || response.ptn().isBlank()) {
             throw new SmobilpayException(MAY_HAVE_EXECUTED + "The response to POST /v2/collectstd has no ptn");
         }
