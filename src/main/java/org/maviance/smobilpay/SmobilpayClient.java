@@ -48,6 +48,10 @@ public final class SmobilpayClient implements AutoCloseable {
     private final VerifyApi verify;
 
     private SmobilpayClient(SmobilpayConfig config, HttpClient httpClient, ObjectMapper mapper) {
+        if (httpClient.followRedirects() != HttpClient.Redirect.NEVER) {
+            throw new IllegalArgumentException(
+                    "httpClient must not follow redirects: build it with HttpClient.Redirect.NEVER");
+        }
         this.config = config;
         this.httpClient = httpClient;
         this.tokenManager = new OAuth2TokenManager(httpClient, mapper, config);
@@ -67,7 +71,11 @@ public final class SmobilpayClient implements AutoCloseable {
         return new SmobilpayClient(config, httpClient, JsonMapper.create());
     }
 
-    /** Builds a client with a custom {@link HttpClient} — useful for proxy/SSL customization. */
+    /**
+     * Builds a client with a custom {@link HttpClient}, useful for proxy/SSL customization.
+     *
+     * @throws IllegalArgumentException if {@code httpClient} follows redirects
+     */
     public static SmobilpayClient create(SmobilpayConfig config, HttpClient httpClient) {
         return new SmobilpayClient(config, httpClient, JsonMapper.create());
     }

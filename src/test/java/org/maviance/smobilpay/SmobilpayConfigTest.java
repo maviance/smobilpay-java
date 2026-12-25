@@ -1,6 +1,8 @@
 package org.maviance.smobilpay;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.URI;
 import java.time.Duration;
@@ -56,5 +58,45 @@ class SmobilpayConfigTest {
         assertThat(c.apiVersion()).isEqualTo("3.1.0");
         assertThat(c.requestTimeout()).isEqualTo(Duration.ofSeconds(10));
         assertThat(c.tokenRefreshSkew()).isEqualTo(Duration.ofSeconds(60));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "http://api.example.invalid",
+            "http://localhost.example.invalid",
+            "http://127.0.0.2",
+            "ftp://api.example.invalid",
+            "api.example.invalid",
+            "/s3p",
+            "https:api.example.invalid",
+            "https:///s3p",
+            "https://user@api.example.invalid",
+            "https://user:pass@api.example.invalid",
+            "https://api.example.invalid?x=1",
+            "https://api.example.invalid#top"})
+    void rejectsUnsafeBaseUrl(String baseUrl) {
+        SmobilpayConfig.Builder builder = SmobilpayConfig.builder()
+                .baseUrl(baseUrl)
+                .credentials("pk", "sk");
+
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("baseUrl");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://api.example.invalid",
+            "HTTPS://api.example.invalid:8443/s3p/",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080"})
+    void acceptsHttpsAndLoopbackHttp(String baseUrl) {
+        SmobilpayConfig c = SmobilpayConfig.builder()
+                .baseUrl(baseUrl)
+                .credentials("pk", "sk")
+                .build();
+
+        assertThat(c.baseUrl()).isEqualTo(URI.create(baseUrl));
     }
 }

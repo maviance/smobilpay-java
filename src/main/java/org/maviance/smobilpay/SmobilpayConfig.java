@@ -30,12 +30,26 @@ public final class SmobilpayConfig {
     private final Duration tokenRefreshSkew;
 
     private SmobilpayConfig(Builder b) {
-        this.baseUrl = Objects.requireNonNull(b.baseUrl, "baseUrl is required");
+        this.baseUrl = requireSecure(Objects.requireNonNull(b.baseUrl, "baseUrl is required"));
         this.publicKey = Objects.requireNonNull(b.publicKey, "publicKey is required");
         this.secretKey = Objects.requireNonNull(b.secretKey, "secretKey is required");
         this.apiVersion = b.apiVersion;
         this.requestTimeout = b.requestTimeout;
         this.tokenRefreshSkew = b.tokenRefreshSkew;
+    }
+
+    private static URI requireSecure(URI url) {
+        String host = url.getHost();
+        boolean loopback = "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host) || "[::1]".equals(host);
+        boolean secure = "https".equalsIgnoreCase(url.getScheme())
+                || ("http".equalsIgnoreCase(url.getScheme()) && loopback);
+        if (host == null || !secure || url.getRawUserInfo() != null
+                || url.getRawQuery() != null || url.getRawFragment() != null) {
+            throw new IllegalArgumentException("baseUrl must be an absolute https URL with a host and without"
+                    + " user info, query or fragment (http is allowed only for localhost, 127.0.0.1 and [::1])");
+        }
+        return url;
     }
 
     public URI baseUrl() {
@@ -112,6 +126,11 @@ public final class SmobilpayConfig {
             return this;
         }
 
+        /**
+         * @throws IllegalArgumentException if the base URL is not an absolute https URL with a host
+         *         and without user info, query or fragment. Plain http is accepted only for
+         *         {@code localhost}, {@code 127.0.0.1} and {@code [::1]}.
+         */
         public SmobilpayConfig build() {
             return new SmobilpayConfig(this);
         }
