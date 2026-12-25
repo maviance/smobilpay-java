@@ -1,5 +1,7 @@
 package org.maviance.smobilpay.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import org.maviance.smobilpay.SmobilpayException;
 import org.maviance.smobilpay.http.HttpTransport;
 import org.maviance.smobilpay.http.QueryParams;
 import org.maviance.smobilpay.model.CustomerAccount;
@@ -28,13 +30,18 @@ public final class AccountValidationApi {
     public boolean verifyServiceNumber(String merchant, long serviceid, String serviceNumber) {
         Objects.requireNonNull(merchant, "merchant");
         Objects.requireNonNull(serviceNumber, "serviceNumber");
-        Boolean response = transport.get("/v2/verify",
+        JsonNode response = transport.get("/v2/verify",
                 QueryParams.of()
                         .add("merchant", merchant)
                         .add("serviceid", serviceid)
                         .add("serviceNumber", serviceNumber),
-                Boolean.class);
-        return Boolean.TRUE.equals(response);
+                JsonNode.class);
+        // asText() of anything but true, false, "true" and "false" is neither word.
+        return switch (response.asText()) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new SmobilpayException("The response to GET /v2/verify is neither true nor false");
+        };
     }
 
     /**

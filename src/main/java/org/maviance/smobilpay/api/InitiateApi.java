@@ -1,6 +1,7 @@
 package org.maviance.smobilpay.api;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import org.maviance.smobilpay.SmobilpayException;
 import org.maviance.smobilpay.http.HttpTransport;
 import org.maviance.smobilpay.http.QueryParams;
 import org.maviance.smobilpay.model.Bill;
@@ -69,6 +70,10 @@ public final class InitiateApi {
      */
     public QuoteResponse quote(QuoteRequest request) {
         Objects.requireNonNull(request, "request");
-        return transport.post("/v2/quotestd", request, QuoteResponse.class);
+        QuoteResponse response = transport.post("/v2/quotestd", request, QuoteResponse.class);
+        if (response == null || response.quoteId() == null) {
+            throw new SmobilpayException("The response to POST /v2/quotestd has no quoteId");
+        }
+        return response;
     }
 }

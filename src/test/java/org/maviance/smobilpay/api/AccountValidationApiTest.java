@@ -1,6 +1,10 @@
 package org.maviance.smobilpay.api;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.maviance.smobilpay.SmobilpayException;
 import org.maviance.smobilpay.WireMockTestBase;
 import org.maviance.smobilpay.model.CustomerAccount;
 
@@ -36,6 +40,30 @@ class AccountValidationApiTest extends WireMockTestBase {
         boolean valid = client.accountValidation().verifyServiceNumber("ENEO", 1234, "BAD");
 
         assertThat(valid).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource(quoteCharacter = '\'', value = {"'\"true\"', true", "'\"false\"', false"})
+    void acceptsBooleanAsString(String body, boolean expected) {
+        stubVerify(body);
+
+        assertThat(client.accountValidation().verifyServiceNumber("ENEO", 1234, "1")).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "1", "0", "\"yes\"", "\"\"", "{}", "[true]", "{\"valid\":true}"})
+    void rejectsAnythingButABoolean(String body) {
+        stubVerify(body);
+
+        assertThatThrownBy(() -> client.accountValidation().verifyServiceNumber("ENEO", 1234, "1"))
+                .isInstanceOf(SmobilpayException.class);
+    }
+
+    private void stubVerify(String body) {
+        wireMock.stubFor(get(urlEqualTo("/v2/verify?merchant=ENEO&serviceid=1234&serviceNumber=1"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(body)));
     }
 
     @Test

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.maviance.smobilpay.SmobilpayApiException;
+import org.maviance.smobilpay.SmobilpayException;
 import org.maviance.smobilpay.WireMockTestBase;
 import org.maviance.smobilpay.model.CollectionRequest;
 import org.maviance.smobilpay.model.CollectionResponse;
@@ -100,6 +101,71 @@ class ConfirmApiTest extends WireMockTestBase {
 
         assertThat(response.ptn()).isEqualTo("PTN-1");
         assertThat(response.status()).hasToString("UNKNOWN");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "{}", "{\"ptn\":null}", "{\"ptn\":\" \"}", "{\"respCode\":40602}"})
+    void collectRejectsSuccessWithoutPtn(String body) {
+        stubCollect(body);
+
+        assertThatThrownBy(() -> client.confirm().collect(anyRequest()))
+                .isInstanceOf(SmobilpayException.class);
+        wireMock.verify(1, postRequestedFor(urlEqualTo("/v2/collectstd")));
+    }
+
+    @Test
+    void collectGatewayTimeoutSaysThePaymentMayHaveBeenExecuted() {
+        wireMock.stubFor(post(urlPathEqualTo("/v2/collectstd"))
+                .willReturn(aResponse().withStatus(504)
+                        .withHeader("Content-Type", "text/html")
+                        .withBody("<html>Gateway Time-out</html>")));
+
+        assertThatThrownBy(() -> client.confirm().collect(anyRequest()))
+                .isInstanceOf(SmobilpayApiException.class)
+                .hasMessageContaining("may have been executed")
+                .hasMessageContaining("/v2/verifytx")
+                .hasMessageContaining("trid")
+                .satisfies(t -> {
+                    SmobilpayApiException e = (SmobilpayApiException) t;
+                    assertThat(e.httpStatus()).isEqualTo(504);
+                    assertThat(e.error()).isEmpty();
+                    assertThat(e.rawBody()).isEqualTo("<html>Gateway Time-out</html>");
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {408, 500})
+    void collectServerErrorKeepsTheEnvelopeAndSaysThePaymentMayHaveBeenExecuted(int status) {
+        stubCollectError(status);
+
+        assertThatThrownBy(() -> client.confirm().collect(anyRequest()))
+                .isInstanceOf(SmobilpayApiException.class)
+                .hasMessageContaining("may have been executed")
+                .hasMessageContaining("Core unavailable")
+                .satisfies(t -> {
+                    SmobilpayApiException e = (SmobilpayApiException) t;
+                    assertThat(e.httpStatus()).isEqualTo(status);
+                    assertThat(e.error().orElseThrow().respCode()).isEqualTo(5001);
+                    assertThat(e.rawBody()).contains("\"respCode\":5001");
+                });
+    }
+
+    @Test
+    void collectRejectionDoesNotSuggestThatThePaymentWasExecuted() {
+        stubCollectError(400);
+
+        assertThatThrownBy(() -> client.confirm().collect(anyRequest()))
+                .isInstanceOf(SmobilpayApiException.class)
+                .satisfies(t -> assertThat(t.getMessage())
+                        .contains("Core unavailable")
+                        .doesNotContain("executed", "verifytx"));
+    }
+
+    private void stubCollectError(int status) {
+        wireMock.stubFor(post(urlPathEqualTo("/v2/collectstd"))
+                .willReturn(aResponse().withStatus(status)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"respCode\":5001,\"devMsg\":\"Core unavailable\"}")));
     }
 
     private static CollectionRequest anyRequest() {

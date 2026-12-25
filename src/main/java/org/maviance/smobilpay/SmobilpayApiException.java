@@ -25,6 +25,14 @@ public final class SmobilpayApiException extends SmobilpayException {
         this.rawBody = rawBody;
     }
 
+    /** Same error as {@code cause}, with a message that says more about the failed call. */
+    public SmobilpayApiException(String message, SmobilpayApiException cause) {
+        super(message, cause);
+        this.httpStatus = cause.httpStatus;
+        this.error = cause.error;
+        this.rawBody = cause.rawBody;
+    }
+
     public int httpStatus() {
         return httpStatus;
     }

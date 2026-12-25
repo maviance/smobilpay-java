@@ -1,7 +1,10 @@
 package org.maviance.smobilpay.api;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.maviance.smobilpay.SmobilpayApiException;
+import org.maviance.smobilpay.SmobilpayException;
 import org.maviance.smobilpay.WireMockTestBase;
 import org.maviance.smobilpay.model.Bill;
 import org.maviance.smobilpay.model.BillType;
@@ -121,6 +124,18 @@ class InitiateApiTest extends WireMockTestBase {
                 .withHeader("Authorization", equalTo("Bearer " + FAKE_TOKEN))
                 .withHeader("x-api-version", equalTo("3.0.0"))
                 .withRequestBody(equalToJson("{\"amount\":5000,\"payItemId\":\"PI-ENEO-PREPAID-001\"}")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "{}", "{\"quoteId\":null}"})
+    void quoteRejectsSuccessWithoutQuoteId(String body) {
+        wireMock.stubFor(post(urlPathEqualTo("/v2/quotestd"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(body)));
+
+        assertThatThrownBy(() -> client.initiate().quote(new QuoteRequest(5000, "PI-1")))
+                .isInstanceOf(SmobilpayException.class);
     }
 
     @Test
