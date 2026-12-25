@@ -16,6 +16,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -161,6 +166,17 @@ class HttpTransportTest extends WireMockTestBase {
     }
 
     @Test
+    void redirectSurfacesAsApiExceptionAndIsNotFollowed() {
+        wireMock.stubFor(get(urlEqualTo("/v2/ping"))
+                .willReturn(aResponse().withStatus(302).withHeader("Location", "/elsewhere")));
+
+        assertThatThrownBy(() -> client.verify().ping())
+                .isInstanceOf(SmobilpayApiException.class)
+                .satisfies(t -> assertThat(((SmobilpayApiException) t).httpStatus()).isEqualTo(302));
+        wireMock.verify(0, getRequestedFor(urlEqualTo("/elsewhere")));
+    }
+
+    @Test
     void wrapsMalformedResponseBody() {
         wireMock.stubFor(get(urlEqualTo("/v2/ping"))
                 .willReturn(aResponse().withStatus(200)
@@ -206,6 +222,87 @@ class HttpTransportTest extends WireMockTestBase {
         wireMock.verify(getRequestedFor(urlEqualTo("/v2/ping"))
                 .withHeader("Authorization", equalTo("Bearer tok-2")));
         wireMock.verify(2, getRequestedFor(urlEqualTo("/v2/ping")));
+    }
+
+    @Test
+    void retryUsesExactlyTheRefreshedToken() {
+        // Both tokens live shorter than the refresh skew, so asking the manager
+        // again for the retry would mint a third one.
+        stubTwoTokens(10, 0);
+        stubPingRejecting("tok-1", 0);
+
+        assertThat(client.verify().ping().version()).isEqualTo("3.0.0");
+
+        wireMock.verify(2, postRequestedFor(urlEqualTo("/oauth/token")));
+        wireMock.verify(1, getRequestedFor(urlEqualTo("/v2/ping"))
+                .withHeader("Authorization", equalTo("Bearer tok-2")));
+    }
+
+    @Test
+    void concurrent401sShareOneRefresh() throws Exception {
+        stubTwoTokens(3600, 300);
+        stubPingRejecting("tok-1", 0);
+        client.tokens().accessToken();
+
+        int callers = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(callers);
+        try {
+            List<Future<Ping>> pings = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                pings.add(pool.submit(() -> client.verify().ping()));
+            }
+            for (Future<Ping> ping : pings) {
+                assertThat(ping.get().version()).isEqualTo("3.0.0");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        wireMock.verify(2, postRequestedFor(urlEqualTo("/oauth/token")));
+    }
+
+    @Test
+    void late401ForAnOldTokenUsesTheTokenAlreadyCached() throws Exception {
+        stubTwoTokens(3600, 0);
+        stubPingRejecting("tok-1", 1000);
+        client.tokens().accessToken();
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Ping> ping = pool.submit(() -> client.verify().ping());
+            // While tok-1 is waiting for its 401, someone else gets tok-2.
+            Thread.sleep(300);
+            assertThat(client.tokens().refresh()).isEqualTo("tok-2");
+            assertThat(ping.get().version()).isEqualTo("3.0.0");
+        } finally {
+            pool.shutdownNow();
+        }
+
+        wireMock.verify(1, getRequestedFor(urlEqualTo("/v2/ping"))
+                .withHeader("Authorization", equalTo("Bearer tok-1")));
+        wireMock.verify(2, postRequestedFor(urlEqualTo("/oauth/token")));
+    }
+
+    /** The token endpoint issues tok-1 first and tok-2 from then on. */
+    private void stubTwoTokens(int expiresIn, int secondMintDelayMillis) {
+        wireMock.stubFor(post(urlEqualTo("/oauth/token")).inScenario("tokens")
+                .whenScenarioStateIs(STARTED)
+                .willReturn(aResponse().withStatus(200)
+                        .withBody("{\"access_token\":\"tok-1\",\"expires_in\":" + expiresIn + "}"))
+                .willSetStateTo("minted-1"));
+        wireMock.stubFor(post(urlEqualTo("/oauth/token")).inScenario("tokens")
+                .whenScenarioStateIs("minted-1")
+                .willReturn(aResponse().withStatus(200)
+                        .withFixedDelay(secondMintDelayMillis)
+                        .withBody("{\"access_token\":\"tok-2\",\"expires_in\":" + expiresIn + "}")));
+    }
+
+    private void stubPingRejecting(String token, int rejectionDelayMillis) {
+        wireMock.stubFor(get(urlEqualTo("/v2/ping"))
+                .willReturn(aResponse().withStatus(200).withBody("{\"version\":\"3.0.0\"}")));
+        wireMock.stubFor(get(urlEqualTo("/v2/ping"))
+                .withHeader("Authorization", equalTo("Bearer " + token))
+                .willReturn(aResponse().withStatus(401).withFixedDelay(rejectionDelayMillis)));
     }
 
     @Test

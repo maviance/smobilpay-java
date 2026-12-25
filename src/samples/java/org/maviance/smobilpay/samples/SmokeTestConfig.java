@@ -15,7 +15,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record SmokeTestConfig(
         @JsonProperty("baseUrl") String baseUrl,
         @JsonProperty("publicKey") String publicKey,
-        @JsonProperty("secretKey") String secretKey,
+        @JsonProperty(value = "secretKey", access = JsonProperty.Access.WRITE_ONLY) String secretKey,
         @JsonProperty("apiVersion") String apiVersion,
         @JsonProperty("cashin") CashinCfg cashin,
         @JsonProperty("bill") BillCfg bill,
@@ -27,6 +27,12 @@ public record SmokeTestConfig(
         @JsonProperty("verify") VerifyCfg verify,
         @JsonProperty("validate") ValidateCfg validate
 ) {
+
+    /** Without the secret key. */
+    @Override
+    public String toString() {
+        return "SmokeTestConfig[baseUrl=" + baseUrl + ", apiVersion=" + apiVersion + "]";
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record CashinCfg(

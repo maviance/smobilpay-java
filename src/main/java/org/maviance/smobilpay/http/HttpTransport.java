@@ -21,7 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 /**
  * Request/response engine for the Smobilpay client.
@@ -62,16 +62,16 @@ public final class HttpTransport {
     }
 
     public <T> T get(String path, QueryParams query, Class<T> type) {
-        return execute(() -> authedRequestBuilder(path, query).GET().build(), type);
+        return execute(bearer -> authedRequestBuilder(bearer, path, query).GET().build(), type);
     }
 
     public <T> T get(String path, QueryParams query, TypeReference<T> type) {
-        return execute(() -> authedRequestBuilder(path, query).GET().build(), type);
+        return execute(bearer -> authedRequestBuilder(bearer, path, query).GET().build(), type);
     }
 
     public <T> T post(String path, Object body, Class<T> type) {
         String json = writeJson(body);
-        return execute(() -> authedRequestBuilder(path, QueryParams.of())
+        return execute(bearer -> authedRequestBuilder(bearer, path, QueryParams.of())
                 .header(HDR_CONTENT_TYPE, CT_JSON)
                 .POST(HttpRequest.BodyPublishers.ofString(json))
                 .build(), type);
@@ -122,9 +122,8 @@ public final class HttpTransport {
         return config.requestTimeout();
     }
 
-    private HttpRequest.Builder authedRequestBuilder(String path, QueryParams query) {
+    private HttpRequest.Builder authedRequestBuilder(String bearer, String path, QueryParams query) {
         URI uri = resolveUri(path, query);
-        String bearer = tokenManager.accessToken();
         return HttpRequest.newBuilder()
                 .uri(uri)
                 .timeout(config.requestTimeout())
@@ -150,31 +149,32 @@ public final class HttpTransport {
         }
     }
 
-    private <T> T execute(Supplier<HttpRequest> request, Class<T> type) {
+    private <T> T execute(Function<String, HttpRequest> request, Class<T> type) {
         HttpResponse<String> resp = sendWithReauth(request);
         return readJson(resp.body(), type);
     }
 
-    private <T> T execute(Supplier<HttpRequest> request, TypeReference<T> type) {
+    private <T> T execute(Function<String, HttpRequest> request, TypeReference<T> type) {
         HttpResponse<String> resp = sendWithReauth(request);
         return readJsonRef(resp.body(), type);
     }
 
     /**
-     * Sends the request, retrying once on a 401 after forcing a token refresh.
+     * Sends the request, retrying once on a 401 with a token other than the
+     * rejected one.
      *
-     * <p>{@code request} is a supplier because the retry needs a fresh
-     * {@link HttpRequest}: a body publisher is single-use and the retry must
-     * carry the refreshed bearer. A 401 is rejected at the auth layer before
+     * <p>{@code request} builds the request for a given bearer, because the
+     * retry needs a fresh {@link HttpRequest}: a body publisher is single-use
+     * and the retry must carry the refreshed bearer. A 401 is rejected at the auth layer before
      * any business logic runs, so retrying is safe even for non-idempotent
      * POSTs. The retry is bounded to one attempt; a persistent 401 (e.g. a
      * restricted endpoint) falls through to {@link #checkSuccess}.
      */
-    private HttpResponse<String> sendWithReauth(Supplier<HttpRequest> request) {
-        HttpResponse<String> resp = sendRaw(request.get());
+    private HttpResponse<String> sendWithReauth(Function<String, HttpRequest> request) {
+        String bearer = tokenManager.accessToken();
+        HttpResponse<String> resp = sendRaw(request.apply(bearer));
         if (resp.statusCode() == 401) {
-            tokenManager.refresh();
-            resp = sendRaw(request.get());
+            resp = sendRaw(request.apply(tokenManager.replaceRejected(bearer)));
         }
         checkSuccess(resp);
         return resp;

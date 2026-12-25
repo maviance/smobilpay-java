@@ -36,6 +36,8 @@ import org.maviance.smobilpay.model.ServiceType;
 import org.maviance.smobilpay.model.Subscription;
 import org.maviance.smobilpay.model.Topup;
 
+import com.fasterxml.jackson.core.JsonLocation;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -185,9 +187,7 @@ public final class SmokeTest {
             require(forced != null && !forced.isEmpty(), "refresh returned empty token");
             Ping pong = client.verify().ping();
             require(pong != null, "ping after refresh returned null");
-            detail("first  bearer prefix: " + first.substring(0, Math.min(12, first.length())) + "...");
-            detail("forced bearer prefix: " + forced.substring(0, Math.min(12, forced.length())) + "...");
-            detail("identical:            " + first.equals(forced));
+            detail("new bearer identical to the first: " + first.equals(forced));
             detail("--- ping response after refresh ---");
             dumpPing(pong);
         });
@@ -816,6 +816,11 @@ public final class SmokeTest {
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         try {
             return mapper.readValue(path.toFile(), SmokeTestConfig.class);
+        } catch (JsonProcessingException e) {
+            // Not e.getMessage(): Jackson quotes the offending text, which can be the secret key.
+            JsonLocation at = e.getLocation();
+            throw new ConfigException("could not parse " + path.toAbsolutePath()
+                    + (at == null ? "" : " (line " + at.getLineNr() + ", column " + at.getColumnNr() + ")"));
         } catch (IOException e) {
             throw new ConfigException("could not parse " + path.toAbsolutePath() + ": " + e.getMessage());
         }

@@ -5,6 +5,8 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.maviance.smobilpay.SmobilpayAuthException;
 import org.maviance.smobilpay.SmobilpayConfig;
 import org.maviance.smobilpay.SmobilpayException;
@@ -12,6 +14,8 @@ import org.maviance.smobilpay.SmobilpayTimeoutException;
 import org.maviance.smobilpay.http.JsonMapper;
 
 import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -21,9 +25,14 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -269,6 +278,129 @@ class OAuth2TokenManagerTest {
                     .withCauseInstanceOf(SmobilpayTimeoutException.class);
             assertThat(closedByClient.get(5, TimeUnit.SECONDS)).isTrue();
         }
+    }
+
+    @Test
+    void redirectSurfacesAsAuthExceptionAndIsNotFollowed() {
+        wireMock.stubFor(post(urlEqualTo("/oauth/token"))
+                .willReturn(aResponse().withStatus(307).withHeader("Location", "/elsewhere")));
+
+        OAuth2TokenManager manager = new OAuth2TokenManager(httpClient, mapper, config);
+        assertThatThrownBy(manager::accessToken)
+                .isInstanceOf(SmobilpayAuthException.class)
+                .satisfies(e -> assertThat(((SmobilpayAuthException) e).httpStatus()).isEqualTo(307));
+        wireMock.verify(0, postRequestedFor(urlEqualTo("/elsewhere")));
+    }
+
+    @Test
+    void concurrentCallersShareOneFailedMint() throws Exception {
+        wireMock.stubFor(post(urlEqualTo("/oauth/token"))
+                .willReturn(aResponse().withStatus(503).withFixedDelay(1000)));
+        OAuth2TokenManager manager = new OAuth2TokenManager(httpClient, mapper, config);
+
+        int callers = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(callers);
+        try {
+            List<Future<String>> results = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                // Mix first mints with forced refreshes: they share a request too.
+                results.add(pool.submit(i % 2 == 0 ? manager::accessToken : manager::refresh));
+            }
+            for (Future<String> result : results) {
+                assertThat(result).failsWithin(Duration.ofSeconds(5))
+                        .withThrowableOfType(ExecutionException.class)
+                        .withCauseInstanceOf(SmobilpayAuthException.class);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        wireMock.verify(1, postRequestedFor(urlEqualTo("/oauth/token")));
+
+        // The failure is not cached: the next caller starts a new request.
+        stubTokenSuccess(3600, "after-failure");
+        assertThat(manager.accessToken()).isEqualTo("after-failure");
+    }
+
+    @Test
+    void interruptedCallerDoesNotFailTheOthers() throws Exception {
+        wireMock.stubFor(post(urlEqualTo("/oauth/token"))
+                .willReturn(aResponse().withStatus(200).withFixedDelay(1000)
+                        .withBody("{\"access_token\":\"shared\",\"expires_in\":3600}")));
+        OAuth2TokenManager manager = new OAuth2TokenManager(httpClient, mapper, config);
+
+        CompletableFuture<Throwable> firstFailure = new CompletableFuture<>();
+        Thread first = new Thread(() -> {
+            try {
+                manager.accessToken();
+                firstFailure.complete(null);
+            } catch (RuntimeException e) {
+                firstFailure.complete(e);
+            }
+        });
+        first.start();
+        Thread.sleep(200);
+        CompletableFuture<String> second = CompletableFuture.supplyAsync(manager::accessToken);
+        Thread.sleep(200);
+        first.interrupt();
+
+        assertThat(firstFailure.get(5, TimeUnit.SECONDS)).isInstanceOf(SmobilpayAuthException.class);
+        assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo("shared");
+        wireMock.verify(1, postRequestedFor(urlEqualTo("/oauth/token")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"3600\"", "3600.5"})
+    void acceptsPositiveNumericExpiresIn(String expiresIn) {
+        Instant t0 = Instant.parse("2026-05-26T10:00:00Z");
+        stubTokenBody("{\"access_token\":\"abc\",\"expires_in\":" + expiresIn + "}");
+
+        OAuth2TokenManager manager =
+                new OAuth2TokenManager(httpClient, mapper, config, Clock.fixed(t0, ZoneOffset.UTC));
+        manager.accessToken();
+
+        assertThat(manager.cachedToken().expiresAt()).isEqualTo(t0.plusSeconds(3600));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1", "\"-3600\"", "\"\"", "\"soon\"", "true", "null", "{}",
+            "9223372036854775807", "\"99999999999999999999\"", "1e400", "\"1e999999999\""})
+    void rejectsInvalidExpiresIn(String expiresIn) {
+        stubTokenBody("{\"access_token\":\"abc\",\"expires_in\":" + expiresIn + "}");
+
+        OAuth2TokenManager manager = new OAuth2TokenManager(httpClient, mapper, config);
+        assertThatThrownBy(manager::accessToken)
+                .isInstanceOf(SmobilpayAuthException.class)
+                .hasMessageContaining("expires_in");
+    }
+
+    @Test
+    void errorsNeverContainTheResponseBody() {
+        OAuth2TokenManager manager = new OAuth2TokenManager(httpClient, mapper, config);
+
+        // Not JSON, a rejected request that echoes a token, and a token that
+        // cannot be sent as a header value.
+        stubTokenBody("the-bearer");
+        assertNotLeaked(manager);
+        wireMock.stubFor(post(urlEqualTo("/oauth/token")).willReturn(aResponse().withStatus(500)
+                .withBody("{\"error\":\"server_error\",\"access_token\":\"the-bearer\"}")));
+        assertNotLeaked(manager);
+        stubTokenBody("{\"access_token\":\"the-bearer\\nx\",\"expires_in\":3600}");
+        assertNotLeaked(manager);
+    }
+
+    private static void assertNotLeaked(OAuth2TokenManager manager) {
+        assertThatThrownBy(manager::accessToken)
+                .isInstanceOf(SmobilpayAuthException.class)
+                .satisfies(e -> {
+                    StringWriter trace = new StringWriter();
+                    e.printStackTrace(new PrintWriter(trace, true));
+                    assertThat(trace.toString()).doesNotContain("the-bearer");
+                });
+    }
+
+    private void stubTokenBody(String body) {
+        wireMock.stubFor(post(urlEqualTo("/oauth/token"))
+                .willReturn(aResponse().withStatus(200).withBody(body)));
     }
 
     @Test
