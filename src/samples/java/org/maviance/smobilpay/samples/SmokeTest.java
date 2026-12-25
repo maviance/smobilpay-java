@@ -1,6 +1,7 @@
 package org.maviance.smobilpay.samples;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -301,7 +302,7 @@ public final class SmokeTest {
             Bill bill = bills.get(0);
             detail("--- picked bill[0] (full dump) ---");
             dumpBill(bill);
-            quoteAndReport(client, bill, bill.amountLocalCur().intValue());
+            quoteAndReport(client, bill, bill.amountLocalCur().intValueExact());
         });
     }
 
@@ -536,9 +537,9 @@ public final class SmokeTest {
         if (configAmount != null && configAmount > 0) {
             return configAmount;
         }
-        Float local = item.amountLocalCur();
-        if (local != null && local >= 1f) {
-            return local.intValue();
+        BigDecimal local = item.amountLocalCur();
+        if (local != null && local.compareTo(BigDecimal.ONE) >= 0) {
+            return local.intValueExact();
         }
         throw new IllegalStateException("item " + item.payItemId()
                 + " has no fixed catalog amount (got " + local

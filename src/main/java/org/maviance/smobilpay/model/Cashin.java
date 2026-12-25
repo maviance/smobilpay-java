@@ -3,6 +3,8 @@ package org.maviance.smobilpay.model;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.math.BigDecimal;
+
 /**
  * A cash-in item — a <strong>disbursement</strong> (payout) into a
  * recipient's mobile wallet. Money flows <em>into</em> the recipient's
@@ -18,7 +20,7 @@ public record Cashin(
         @JsonProperty("amountType") AmountType amountType,
         @JsonProperty("localCur") String localCur,
         @JsonProperty("name") String name,
-        @JsonProperty("amountLocalCur") Float amountLocalCur,
+        @JsonProperty("amountLocalCur") BigDecimal amountLocalCur,
         @JsonProperty("description") String description,
         @JsonProperty("optStrg") String optStrg,
         @JsonProperty("optNmb") Double optNmb

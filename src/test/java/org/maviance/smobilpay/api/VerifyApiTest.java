@@ -7,6 +7,7 @@ import org.maviance.smobilpay.model.PaymentStatus;
 import org.maviance.smobilpay.model.PaymentStatusType;
 import org.maviance.smobilpay.model.Ping;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -55,11 +56,11 @@ class VerifyApiTest extends WireMockTestBase {
 
         Account account = client.verify().account();
 
-        assertThat(account.balance()).isEqualTo(1500.0f);
+        assertThat(account.balance()).isEqualTo(new BigDecimal("1500.0"));
         assertThat(account.currency()).isEqualTo("XAF");
         assertThat(account.agentId()).isEqualTo("AG-001");
-        assertThat(account.limitMax()).isEqualTo(100000.0f);
-        assertThat(account.limitRemaining()).isEqualTo(50000.0f);
+        assertThat(account.limitMax()).isEqualTo(new BigDecimal("100000.0"));
+        assertThat(account.limitRemaining()).isEqualTo(new BigDecimal("50000.0"));
     }
 
     @Test

@@ -1,5 +1,7 @@
 package org.maviance.smobilpay.model;
 
+import java.math.BigDecimal;
+
 /**
  * Common interface for the payment-item records returned by the masterdata
  * endpoints ({@code /v2/product}, {@code /v2/voucher}, {@code /v2/topup},
@@ -16,7 +18,7 @@ public interface PaymentItem {
     AmountType amountType();
     String localCur();
     String name();
-    Float amountLocalCur();
+    BigDecimal amountLocalCur();
     String description();
     String payItemDescr();
     String optStrg();

@@ -3,6 +3,7 @@ package org.maviance.smobilpay.model;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 /**
@@ -20,11 +21,11 @@ import java.time.OffsetDateTime;
 public record CollectionResponse(
         @JsonProperty("ptn") String ptn,
         @JsonProperty("timestamp") OffsetDateTime timestamp,
-        @JsonProperty("agentBalance") Float agentBalance,
+        @JsonProperty("agentBalance") BigDecimal agentBalance,
         @JsonProperty("receiptNumber") String receiptNumber,
         @JsonProperty("veriCode") String veriCode,
-        @JsonProperty("priceLocalCur") Float priceLocalCur,
-        @JsonProperty("priceSystemCur") Float priceSystemCur,
+        @JsonProperty("priceLocalCur") BigDecimal priceLocalCur,
+        @JsonProperty("priceSystemCur") BigDecimal priceSystemCur,
         @JsonProperty("localCur") String localCur,
         @JsonProperty("systemCur") String systemCur,
         @JsonProperty("trid") String trid,

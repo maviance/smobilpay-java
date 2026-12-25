@@ -3,6 +3,8 @@ package org.maviance.smobilpay.model;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.math.BigDecimal;
+
 /**
  * The authenticated agent's account profile. Returned by {@code /v2/account}.
  *
@@ -20,7 +22,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param limitRemaining  collection limit remaining for the day (resets at 00:00 UTC)
  */
 public record Account(
-        @JsonProperty("balance") float balance,
+        @JsonProperty("balance") BigDecimal balance,
         @JsonProperty("currency") String currency,
         @JsonProperty("key") String key,
         @JsonProperty("agentId") String agentId,
@@ -30,8 +32,8 @@ public record Account(
         @JsonProperty("companyName") String companyName,
         @JsonProperty("companyAddress") String companyAddress,
         @JsonProperty("companyPhonenumber") String companyPhonenumber,
-        @JsonProperty("limitMax") float limitMax,
-        @JsonProperty("limitRemaining") float limitRemaining
+        @JsonProperty("limitMax") BigDecimal limitMax,
+        @JsonProperty("limitRemaining") BigDecimal limitRemaining
 ) {
     @JsonCreator
     public Account {}

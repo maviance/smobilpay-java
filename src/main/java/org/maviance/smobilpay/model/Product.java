@@ -3,6 +3,8 @@ package org.maviance.smobilpay.model;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.math.BigDecimal;
+
 /**
  * A purchasable product or voucher. Returned by {@code /v2/product} and
  * {@code /v2/voucher}. {@link #amountType()} is restricted to
@@ -19,7 +21,7 @@ public record Product(
         @JsonProperty("amountType") AmountType amountType,
         @JsonProperty("localCur") String localCur,
         @JsonProperty("name") String name,
-        @JsonProperty("amountLocalCur") Float amountLocalCur,
+        @JsonProperty("amountLocalCur") BigDecimal amountLocalCur,
         @JsonProperty("description") String description,
         @JsonProperty("optStrg") String optStrg,
         @JsonProperty("optNmb") Double optNmb

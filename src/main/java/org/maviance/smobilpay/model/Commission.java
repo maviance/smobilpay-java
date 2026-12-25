@@ -3,6 +3,8 @@ package org.maviance.smobilpay.model;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.math.BigDecimal;
+
 /**
  * Commission earned on a transaction. Present on
  * {@link PaymentStatus#commission()} only when the commission feature is
@@ -12,7 +14,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param currency currency (ISO 4217)
  */
 public record Commission(
-        @JsonProperty("earnings") Float earnings,
+        @JsonProperty("earnings") BigDecimal earnings,
         @JsonProperty("currency") String currency
 ) {
     @JsonCreator

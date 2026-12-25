@@ -7,6 +7,7 @@ import org.maviance.smobilpay.model.CollectionRequest;
 import org.maviance.smobilpay.model.CollectionResponse;
 import org.maviance.smobilpay.model.PaymentStatusType;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -57,10 +58,32 @@ class ConfirmApiTest extends WireMockTestBase {
         assertThat(response.status()).isEqualTo(PaymentStatusType.PENDING);
         assertThat(response.trid()).isEqualTo("ORDER-2026-05-02-0001");
         assertThat(response.tag()).isEqualTo("retail-front-desk");
-        assertThat(response.agentBalance()).isEqualTo(1245.32f);
+        assertThat(response.agentBalance()).isEqualTo(new BigDecimal("1245.32"));
         assertThat(response.pin()).isNull();
 
         wireMock.verify(postRequestedFor(urlEqualTo("/v2/collectstd")));
+    }
+
+    @Test
+    void collectKeepsStringPricesExact() {
+        // 16777217 is the first integer a float cannot hold.
+        stubCollect("{\"ptn\":\"PTN-1\",\"priceLocalCur\":\"16777217.00\",\"priceSystemCur\":\"25577.12\"}");
+
+        CollectionResponse response = client.confirm().collect(anyRequest());
+
+        assertThat(response.priceLocalCur()).isEqualTo(new BigDecimal("16777217.00"));
+        assertThat(response.priceSystemCur()).isEqualTo(new BigDecimal("25577.12"));
+    }
+
+    private static CollectionRequest anyRequest() {
+        return CollectionRequest.builder(UUID.randomUUID(), "237699999999", "customer@example.com").build();
+    }
+
+    private void stubCollect(String body) {
+        wireMock.stubFor(post(urlPathEqualTo("/v2/collectstd"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(body)));
     }
 
     @Test

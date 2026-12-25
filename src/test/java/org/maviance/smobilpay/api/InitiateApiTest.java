@@ -9,6 +9,7 @@ import org.maviance.smobilpay.model.QuoteRequest;
 import org.maviance.smobilpay.model.QuoteResponse;
 import org.maviance.smobilpay.model.Subscription;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -35,7 +36,7 @@ class InitiateApiTest extends WireMockTestBase {
                                 + "\"payItemId\":\"PI-BILL-001\",\"amountType\":\"FIXED\","
                                 + "\"localCur\":\"XAF\",\"name\":\"April invoice\","
                                 + "\"amountLocalCur\":12500.0,\"billType\":\"REGULAR\","
-                                + "\"penaltyAmount\":0.0,\"payOrder\":1,\"serviceNumber\":\"METER-001\"}]")));
+                                + "\"penaltyAmount\":\"250.10\",\"payOrder\":1,\"serviceNumber\":\"METER-001\"}]")));
 
         List<Bill> bills = client.initiate().bills("CDE", 4321, "METER-001");
 
@@ -43,7 +44,8 @@ class InitiateApiTest extends WireMockTestBase {
         Bill bill = bills.get(0);
         assertThat(bill.billType()).isEqualTo(BillType.REGULAR);
         assertThat(bill.payOrder()).isEqualTo(1);
-        assertThat(bill.amountLocalCur()).isEqualTo(12500.0f);
+        assertThat(bill.amountLocalCur()).isEqualTo(new BigDecimal("12500.0"));
+        assertThat(bill.penaltyAmount()).isEqualTo(new BigDecimal("250.10"));
         assertThat(bill.serviceNumber()).isEqualTo("METER-001");
     }
 
@@ -109,8 +111,8 @@ class InitiateApiTest extends WireMockTestBase {
 
         assertThat(quote.quoteId()).isEqualTo(UUID.fromString("0e1f7f4a-3b2c-4a8d-9d1f-1f5d2c3a4b6e"));
         assertThat(quote.payItemId()).isEqualTo("PI-ENEO-PREPAID-001");
-        assertThat(quote.amountLocalCur()).isEqualTo(5000.0f);
-        assertThat(quote.priceLocalCur()).isEqualTo(5050.0f);
+        assertThat(quote.amountLocalCur()).isEqualTo(new BigDecimal("5000"));
+        assertThat(quote.priceLocalCur()).isEqualTo(new BigDecimal("5050"));
         assertThat(quote.localCur()).isEqualTo("XAF");
         assertThat(quote.promotion()).isNull();
 
