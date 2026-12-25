@@ -26,10 +26,16 @@ release jumps from the `1.x` line directly to `3.2.0`.
 - **OAuth 2.0 `client_credentials` authentication.** The client mints, caches,
   and refreshes a bearer token automatically from `POST /oauth/token`.
 - **JSON request bodies.** Confirmation and related calls send JSON payloads.
-- **Pre-payment account validation** via `POST /v2/validate`.
+- **Pre-payment account validation** via `GET /v2/validate`.
 - **`SmobilpayTimeoutException`.** Request timeouts now surface as a typed
   subtype of `SmobilpayException` (carrying the configured timeout) instead of
-  a generic transport error, so callers can handle timeouts distinctly.
+  a generic transport error, so callers can handle timeouts distinctly. The
+  timeout covers the complete exchange, response body included, for API and
+  token calls.
+- **All payment statuses.** `PaymentStatusType` knows `DEBITED`, `INPROCESS`,
+  `UNDERINVESTIGATION` and `ERROREDREFUNDED`, and reads any other value as
+  `UNKNOWN`. `PENDING`, `DEBITED`, `INPROCESS`, `UNDERINVESTIGATION` and
+  `UNKNOWN` are not final: keep polling `GET /v2/verifytx`.
 
 ### Changed
 
@@ -38,6 +44,19 @@ release jumps from the `1.x` line directly to `3.2.0`.
 - Requires **Java 17 or newer** at build and runtime.
 - HTTP transport now uses the JDK's built-in `java.net.http.HttpClient`; the
   only third-party runtime dependencies are Jackson Databind and SLF4J.
+- **Money is `BigDecimal` (BREAKING).** All amount, price, balance, limit,
+  penalty and commission fields are exact decimals instead of `Float` or
+  `Double`.
+- **HTTPS only (BREAKING).** The base URL must be an absolute https URL without
+  user info, query or fragment. Plain http is accepted only for `localhost`,
+  `127.0.0.1` and `[::1]`.
+- **Redirects are never followed.** A custom `HttpClient` that follows them is
+  rejected.
+- `collect()` and `quote()` throw when a success response has no `ptn` or
+  `quoteId`. When `collect()` fails with HTTP 408 or 5xx, the message says that
+  the payment may have been executed and must be looked up by `trid` first.
+- `verifyServiceNumber()` throws when the response is neither true nor false.
+- Date-times without an offset are read as UTC.
 
 ### Fixed
 
@@ -45,7 +64,12 @@ release jumps from the `1.x` line directly to `3.2.0`.
   single token refresh and retries the request once, instead of surfacing
   immediately as a `SmobilpayApiException`. Recovers from server-side token
   expiry, clock drift, and revocation that proactive (clock-based) refresh
-  cannot detect. Bounded to one retry (MPAY-30042).
+  cannot detect. Bounded to one retry (MPAY-30042). Concurrent callers share one
+  token request, and a token that another caller already renewed is reused.
+- **Token handling.** The bearer no longer appears in `OAuth2Token.toString()`,
+  in its JSON form or in token error messages. `expires_in` may be a numeric
+  string; a missing, non-positive or oversized value raises
+  `SmobilpayAuthException`.
 
 ## [1.1.0] - 2025-01-24
 

@@ -114,7 +114,9 @@ The client handles token issuance for you:
 3. The token is reused until it is within `tokenRefreshSkew` seconds of
    expiry (default: 30s); then a fresh one is minted automatically.
 
-To force a refresh (e.g. after a 401), call `client.tokens().refresh()`.
+If the server answers a request with 401 anyway, the client gets a new
+token and repeats the request once by itself. You do not need to refresh
+by hand.
 
 ## Choosing the right flow
 
@@ -146,8 +148,9 @@ service number, customer number, …) become required for that service.
 
 - All requests and responses are **JSON**.
 - **Monetary amounts** on `QuoteRequest.amount` are integers in the
-  local currency of the payment item (no decimals). Other amount fields
-  on responses are floats per spec.
+  local currency of the payment item (no decimals). Amount fields on
+  responses are `BigDecimal`. To quote one of them use `intValueExact()`,
+  which fails instead of silently dropping decimals.
 - **Currencies** are ISO 4217 codes (e.g. `XAF`, `EUR`).
 - **Countries** are ISO 3166-1 alpha-3 codes (e.g. `CMR`).
 - **Phone numbers** are E.164 without the leading `+` (e.g.
@@ -171,6 +174,7 @@ import org.maviance.smobilpay.SmobilpayConfig;
 import org.maviance.smobilpay.model.*;
 
 import java.util.List;
+import java.util.UUID;
 
 SmobilpayConfig config = SmobilpayConfig.builder()
         .baseUrl("https://api.example.invalid")
@@ -187,13 +191,18 @@ try (SmobilpayClient client = SmobilpayClient.create(config)) {
     QuoteResponse quote = client.initiate().quote(
             new QuoteRequest(500, cashout.payItemId()));
 
-    // 3. Confirm the collection
+    // 3. Create a unique reference and store it with your order
+    //    BEFORE you send the payment
+    String trid = UUID.randomUUID().toString();
+    orders.saveTrid(orderId, trid);      // your own persistence
+
+    // 4. Confirm the collection
     CollectionRequest request = CollectionRequest.builder(
                     quote.quoteId(),
                     "237699999999",          // customer phone (E.164, no leading +)
                     "customer@example.com")  // customer email
             .serviceNumber("2371122334455")  // required when service.isReqServiceNumber()
-            .trid("ORDER-2026-05-02-0001")   // optional caller-managed reference
+            .trid(trid)
             .tag("retail-front-desk")        // optional reporting tag (max 50 chars)
             .build();
 
@@ -201,12 +210,21 @@ try (SmobilpayClient client = SmobilpayClient.create(config)) {
     System.out.println("PTN: " + response.ptn());
     System.out.println("Status: " + response.status()); // PENDING on x-api-version 3.0.0
 
-    // 4. Poll for final status by PTN
+    // 5. Poll by PTN until the status is final
     List<PaymentStatus> statuses =
             client.verify().verifyTransaction(response.ptn(), null);
-    System.out.println("Final status: " + statuses.get(0).status());
+    System.out.println("Current status: " + statuses.get(0).status());
 }
 ```
+
+If the response to `collect()` is lost, the call times out, or it fails
+with HTTP 408 or 5xx, the payment may still have been executed: look it up
+by its `trid` with `client.verify().verifyTransaction(null, trid)` instead
+of paying again.
+
+The statuses `PENDING`, `DEBITED`, `INPROCESS`, `UNDERINVESTIGATION` and
+`UNKNOWN` are not final, so keep polling `verifyTransaction`. `UNKNOWN`
+stands for a status that this client version does not know yet.
 
 ## Collection — bill payment
 
@@ -215,7 +233,7 @@ List<Bill> bills = client.initiate().bills("CDE", 4321L, "METER-001");
 Bill bill = bills.get(0);
 
 QuoteResponse quote = client.initiate().quote(
-        new QuoteRequest(bill.amountLocalCur().intValue(), bill.payItemId()));
+        new QuoteRequest(bill.amountLocalCur().intValueExact(), bill.payItemId()));
 
 CollectionRequest request = CollectionRequest.builder(
                 quote.quoteId(),
@@ -237,7 +255,7 @@ Topup topup = topups.get(0);
 // FIXED-amount top-ups quote at the catalog price; CUSTOM-amount top-ups
 // take any integer in the local currency.
 int amount = topup.amountLocalCur() != null
-        ? topup.amountLocalCur().intValue()
+        ? topup.amountLocalCur().intValueExact()
         : 500;
 
 QuoteResponse quote = client.initiate().quote(
@@ -263,7 +281,7 @@ List<Product> vouchers = client.masterdata().vouchers(serviceId);
 Product voucher = vouchers.get(0);
 
 QuoteResponse quote = client.initiate().quote(
-        new QuoteRequest(voucher.amountLocalCur().intValue(), voucher.payItemId()));
+        new QuoteRequest(voucher.amountLocalCur().intValueExact(), voucher.payItemId()));
 
 CollectionResponse response = client.confirm().collect(
         CollectionRequest.builder(quote.quoteId(), customerPhone, customerEmail)
@@ -281,7 +299,7 @@ List<Product> products = client.masterdata().products(serviceId);
 Product product = products.get(0);
 
 QuoteResponse quote = client.initiate().quote(
-        new QuoteRequest(product.amountLocalCur().intValue(), product.payItemId()));
+        new QuoteRequest(product.amountLocalCur().intValueExact(), product.payItemId()));
 
 CollectionResponse response = client.confirm().collect(
         CollectionRequest.builder(quote.quoteId(), customerPhone, customerEmail)
@@ -305,7 +323,7 @@ List<Subscription> subs = client.initiate().subscriptions(
 Subscription sub = subs.get(0);
 
 QuoteResponse quote = client.initiate().quote(
-        new QuoteRequest(sub.amountLocalCur().intValue(), sub.payItemId()));
+        new QuoteRequest(sub.amountLocalCur().intValueExact(), sub.payItemId()));
 
 CollectionRequest request = CollectionRequest.builder(
                 quote.quoteId(),
@@ -362,9 +380,9 @@ List<Service>  services  = client.masterdata().services();
 ```
 
 The `Service` record tells you which flow applies (cash-out, bill,
-top-up, voucher, product, subscription, cash-in) via its `serviceType`
-and which optional `CollectionRequest` fields the merchant requires via
-the `isReq*` boolean flags.
+top-up, voucher, product, subscription, cash-in) via its `type()` and
+which optional `CollectionRequest` fields the merchant requires via the
+`isReq*` boolean flags.
 
 ## Account and ping utilities
 
@@ -372,7 +390,7 @@ the `isReq*` boolean flags.
 // Liveness check + protocol/version handshake.
 Ping pong = client.verify().ping();
 
-// Aggregator-level account info: balance, currency, status.
+// Aggregator-level account info: balance, currency, daily limits.
 Account account = client.verify().account();
 ```
 
@@ -419,13 +437,18 @@ delivered to partners during onboarding.
 
 | Option              | Default   | Notes                                              |
 |---------------------|-----------|----------------------------------------------------|
-| `baseUrl`           | required  | Issued during onboarding                           |
+| `baseUrl`           | required  | Issued during onboarding; must be https (see below) |
 | `credentials`       | required  | `publicKey` / `secretKey` pair                     |
 | `apiVersion`        | `3.0.0`   | Value sent as `x-api-version` header               |
-| `requestTimeout`    | `30s`     | Per-request timeout for both API and token calls   |
+| `requestTimeout`    | `30s`     | For each API or token call, response body included |
 | `tokenRefreshSkew`  | `30s`     | Mint a fresh token this far ahead of expiry        |
 
-To use a custom `HttpClient` (proxies, custom SSL, etc.):
+The base URL must be an absolute https URL without user info, query or
+fragment. Plain http is accepted only for `localhost`, `127.0.0.1` and
+`[::1]`. Anything else throws `IllegalArgumentException`.
+
+To use a custom `HttpClient` (proxies, custom SSL, etc.). It must not
+follow redirects, which is the JDK default:
 
 ```java
 HttpClient http = HttpClient.newBuilder()
