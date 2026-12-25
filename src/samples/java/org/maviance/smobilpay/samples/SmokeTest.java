@@ -551,8 +551,13 @@ public final class SmokeTest {
     // Each method prints every field of the corresponding record so the
     // operator can visually confirm the wire payload was parsed correctly.
     // Null and default values are printed verbatim — that is intentional.
+    // The one exception is a voucher PIN: it can be redeemed like cash, so
+    // field() only shows whether there is one.
 
     private void field(String name, Object value) {
+        if ("pin".equals(name)) {
+            value = value == null || value.toString().isBlank() ? "empty" : "REDACTED";
+        }
         detail(String.format("  %-22s %s", name + ":", value));
     }
 
