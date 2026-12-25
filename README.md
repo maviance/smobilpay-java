@@ -45,7 +45,17 @@ Micronaut, or stand-alone Java applications.
 
 ## Installation
 
-The library is published as `org.maviance:smobilpay-java-client:3.2.0`.
+The library is not on Maven Central yet. Build it from the release tag and
+install it into your local Maven repository:
+
+```bash
+git clone --branch 3.2.0 https://github.com/maviance/smobilpay-java.git
+cd smobilpay-java
+./gradlew publishToMavenLocal
+```
+
+Then add the dependency as shown below. Gradle also needs `mavenLocal()` in
+its `repositories` block.
 
 ### Gradle (Groovy DSL)
 
