@@ -1,719 +1,501 @@
+# smobilpay-java-client
 
-# java-s3p-api-client
+Java client library for the **Smobilpay partner API** (v3.2.0).
 
-----
-## Objective
+> **Upgrading from HMAC?** v3.x is OAuth 2.0 only — HMAC request signing was
+> removed. Partners that still require HMAC must stay on the legacy **1.x**
+> line (git tag [`1.1.0`](https://github.com/maviance/smobilpay-java/releases/tag/1.1.0)),
+> which predates this `org.maviance:smobilpay-java-client` artifact. See
+> [CHANGELOG.md](CHANGELOG.md).
 
-This user guide is to be used if you wish to use the API Client by importing the provided jar into your application.
+This is the curated, partner-facing client. It covers every endpoint a
+partner integrator needs to move money in and out, sell value-added
+services, and drive a payment UI from the static catalog.
+
+## What this client does
+
+- **Payment collections.** Take payment from a customer's mobile wallet
+  via a quote-then-confirm flow. Money flows *out* of the customer's
+  wallet against a `Cashout` item. Works for cash-out (generic
+  mobile-money collection), bill payment, top-up, voucher purchase,
+  product purchase, and subscription top-up.
+- **Disbursements.** Send funds out to a recipient's mobile wallet using
+  the same quote-then-confirm flow against a `Cashin` item. Money flows
+  *into* the recipient's wallet.
+- **Account and service discovery.** Retrieve the static catalog of
+  merchants, services, products, and payment items needed to drive a
+  payment UI.
+- **Status verification.** Look up the live status of a previously
+  issued transaction by `ptn` or by your own custom `trid`, and search
+  historical activity by date range.
+- **Pre-payment account validation.** Check that a customer's service
+  number is well-formed and accepted by the merchant before quoting.
 
 ## Requirements
 
-S3P, third party API Java client library requires [Java Development Kit 8](http://www.oracle.com/technetwork/java/javase/downloads/jdk8-downloads-2133151.html) to be installed and configured.
+- **Java 17 or newer** at runtime and at build time.
+- Network access to the base URL issued by your partner onboarding contact.
+- An OAuth 2.0 credential pair (`publicKey` / `secretKey`) issued during
+  partner onboarding.
 
-You can verify it by checking the java version:
-
-```
-javac -version
-```
-You should see something similar to this output depending on your Java build version
-
-```
-javac 1.8.0_161
-```
+This client uses the JDK's built-in `java.net.http.HttpClient`. The only
+third-party dependencies are Jackson Databind (for JSON) and SLF4J (for
+the logging facade). No HTTP client conflicts with Spring Boot, Quarkus,
+Micronaut, or stand-alone Java applications.
 
 ## Installation
 
-Install the JAR library provided by Maviance (```s3p-java-client.jar```) which give you access to all Java classes that help you interact with S3P APIs using Java, by importing it into your project.
-The import process depends on the IDE you are using.
+The library is published as `org.maviance:smobilpay-java-client:3.2.0`.
 
-## Getting Started
+### Gradle (Groovy DSL)
 
-Assuming that the library [installation](##installation) is done, copy the following example into your favorite IDE.
-Create a file called `Check.java` copy the content below into this file.
-This example consists in getting the API version information by doing a ping to server.
+```groovy
+dependencies {
+    implementation 'org.maviance:smobilpay-java-client:3.2.0'
+}
+```
+
+### Gradle (Kotlin DSL)
+
+```kotlin
+dependencies {
+    implementation("org.maviance:smobilpay-java-client:3.2.0")
+}
+```
+
+### Maven
+
+```xml
+<dependency>
+    <groupId>org.maviance</groupId>
+    <artifactId>smobilpay-java-client</artifactId>
+    <version>3.2.0</version>
+</dependency>
+```
+
+## Quick start
+
+The library exposes a single `SmobilpayClient` facade. Construct it once
+per application with your partner credentials; it lazily mints and
+caches the OAuth 2.0 bearer token for the lifetime of the JVM.
 
 ```java
-package org.maviance.s3pjavaclient.examples;
+import org.maviance.smobilpay.SmobilpayClient;
+import org.maviance.smobilpay.SmobilpayConfig;
+import org.maviance.smobilpay.model.Ping;
 
-import org.maviance.s3pjavaclient.ApiClient;
-import org.maviance.s3pjavaclient.ApiException;
-import org.maviance.s3pjavaclient.api.HealthcheckApi;
-import org.maviance.s3pjavaclient.model.Ping;
+SmobilpayConfig config = SmobilpayConfig.builder()
+        .baseUrl("https://api.example.invalid")           // issued during onboarding
+        .credentials(
+                System.getenv("SMOBILPAY_PUBLIC_KEY"),
+                System.getenv("SMOBILPAY_SECRET_KEY"))
+        .build();
 
-
-class Check {
-
- public static void main(String[] args) {
-  ApiClient apiClient = new ApiClient("<BASE_URL>", "<ACCESS_TOKEN>", "<ACCESS_SECRET>");
-
-  HealthcheckApi checksApi = new HealthcheckApi(apiClient);
-
-  try {
-   Ping ping = checksApi.pingGet(AccessDetails.VERSION);
-   System.out.println(ping);
-  } catch (ApiException e) {
-   System.out.println("An error occurred: \n");
-   System.out.println(e.getResponseBody());
-  }
- }
+try (SmobilpayClient client = SmobilpayClient.create(config)) {
+    Ping pong = client.verify().ping();
+    System.out.println("Server time: " + pong.time());
+    System.out.println("Server version: " + pong.version());
 }
 ```
-### Replace the placeholder variables values
 
-Swap the placeholder values for **BASE_URL**, **ACCESS_TOKEN**, **ACCESS_SECRET** with your personal S3P credentials and Server url provided by Maviance. 
+## Authentication
 
-### Compile and Run
+The Smobilpay API uses **OAuth 2.0 `client_credentials`** exclusively.
+Legacy HMAC request signing is **not** supported — partners that still
+require HMAC must remain on the previous major version (the **1.x** line).
 
-Once the changes are done, you can compile and run the example code with your IDE. 
+The client handles token issuance for you:
 
-## Run the Example
-The example above portrays how the different ping endpoint can be called. There are two ways to run the example file:
->1. Through the command-line.
->2. In a project. 
+1. On the first authenticated request, the client POSTs
+   `Basic base64(publicKey:secretKey)` to `{baseUrl}/oauth/token`
+   with `grant_type=client_credentials`.
+2. The returned JWT is cached in memory and attached as
+   `Authorization: Bearer <jwt>` on every subsequent request.
+3. The token is reused until it is within `tokenRefreshSkew` seconds of
+   expiry (default: 30s); then a fresh one is minted automatically.
 
-## Example per Service Type
+If the server answers a request with 401 anyway, the client gets a new
+token and repeats the request once by itself. You do not need to refresh
+by hand.
 
-### Cashin
-```java
-    package org.maviance.s3pjavaclient.examples;
-    
-    import org.maviance.s3pjavaclient.ApiClient;
-    import org.maviance.s3pjavaclient.ApiException;
-    import org.maviance.s3pjavaclient.api.ConfirmApi;
-    import org.maviance.s3pjavaclient.api.MasterdataApi;
-    import org.maviance.s3pjavaclient.api.InitiateApi;
-    import org.maviance.s3pjavaclient.api.VerifyApi;
-    import org.maviance.s3pjavaclient.model.*;
-    
-    import java.util.List;
-    
-    class CashInCollectionExample {
-        private static final String separator = "  --  ";
-        
-        // Some sample values - these are not valid identifiers
-        // Cash In service number -> In this case a msisdn
-        private static final String serviceNumber = "2371122334455";
-        private static final int serviceId = 999999;
-    
-        // Customer details
-        private static final String phone = "23712345678";
-        private static final String email = "name@example.com";
-    
-        public static void main(String[] args) {
-            ApiClient apiClient = new ApiClient(AccessDetails.BASE_URL, AccessDetails.ACCESS_TOKEN, AccessDetails.ACCESS_SECRET);
-            apiClient.setDebugging(false);
-            MasterdataApi masterdataApi = new MasterdataApi(apiClient);
-    
-            try {
-            
-                // Retrieve available cashin packages
-                
-                List<Cashin> packages = masterdataApi.cashinGet(AccessDetails.VERSION, serviceId);
-                
-                // Select the first packages for sake of demonstration
-                
-                Cashin cashin = packages.get(0);
-    
-                // Retrieve pricing information by requesting a quote for a set amount for the linked payment item id   
-                
-                QuoteRequest quote = new QuoteRequest();
-                quote.setAmount(500);
-                quote.setPayItemId(cashin.getPayItemId());                 
-                InitiateApi initiateApi = new InitiateApi(apiClient);
-                Quote offer = initiateApi.quotestdPost(AccessDetails.VERSION, quote);                
-                
-                // Finalize by confirming the collection
-                
-                ConfirmApi confirmApi = new ConfirmApi(apiClient);
-                CollectionRequest collection = new CollectionRequest();
-                collection.setCustomerPhonenumber(phone);
-                collection.setCustomerEmailaddress(email);
-                collection.setQuoteId(offer.getQuoteId());
-                collection.setServiceNumber(""+serviceNumber);
-                CollectionResponse payment = confirmApi.collectstdPost(AccessDetails.VERSION, collection);
-    
-                // Lookup record in Smobilpay by PTN to retrieve the payment status
-                
-                VerifyApi verifyApi = new VerifyApi(apiClient);
-                List<PaymentStatus> historystds =  verifyApi.verifytxGet(AccessDetails.VERSION, payment.getPtn(), null);
-                if (historystds.size() != 1) {
-                // Should have found exactly one record."
-                    System.exit(0);
-                }
-            } catch (ApiException e) {
-                // Add more detailed handling here 
-            }
-    
-        }
-    }
-```
+## Choosing the right flow
 
-### Cashout
+Every flow follows the same three-step shape — **discover → quote →
+confirm** — and confirmation goes through a single endpoint
+(`POST /v2/collectstd`) regardless of whether the payment item is a
+cash-out (collection), a bill, a top-up, a voucher, a subscription, a
+product, or a cash-in (disbursement).
+
+What changes per flow is the masterdata call you use to discover the
+right `payItemId`:
+
+| Use case                       | Masterdata call                         | Item type      | Confirm call             | Notes                                                            |
+|--------------------------------|-----------------------------------------|----------------|--------------------------|------------------------------------------------------------------|
+| Collection (cash-out)          | `masterdata().cashouts(serviceId)`      | `Cashout`      | `confirm().collect(req)` | Generic mobile-money collection. Money flows *out* of customer's wallet.|
+| Bill payment                   | `initiate().bills(merchant, …)`         | `Bill`         | `confirm().collect(req)` | Bill is looked up by `serviceNumber`, not from static masterdata.|
+| Airtime top-up                 | `masterdata().topups(serviceId)`        | `Topup`        | `confirm().collect(req)` | Recipient phone goes on `customerPhonenumber` or `serviceNumber`.|
+| Voucher purchase               | `masterdata().vouchers(serviceId)`      | `Product`      | `confirm().collect(req)` | Code returned on `CollectionResponse.pin()`.                     |
+| Product purchase               | `masterdata().products(serviceId)`      | `Product`      | `confirm().collect(req)` | Same shape as voucher but no PIN on the response.                |
+| Subscription top-up (pay-TV …) | `initiate().subscriptions(merchant, …)` | `Subscription` | `confirm().collect(req)` | Looked up by `serviceNumber` *or* `customerNumber`.              |
+| Disbursement (cash-in)         | `masterdata().cashins(serviceId)`       | `Cashin`       | `confirm().collect(req)` | Payout to recipient. Same `collect()` endpoint, item is a cash-in.|
+
+For every item type the `payItemId` field is what flows into the quote
+request. The `service.isReq*` flags on the `Service` masterdata entry
+tell you which optional `CollectionRequest` fields (customer name,
+service number, customer number, …) become required for that service.
+
+## Conventions
+
+- All requests and responses are **JSON**.
+- **Monetary amounts** on `QuoteRequest.amount` are integers in the
+  local currency of the payment item (no decimals). Amount fields on
+  responses are `BigDecimal`. To quote one of them use `intValueExact()`,
+  which fails instead of silently dropping decimals.
+- **Currencies** are ISO 4217 codes (e.g. `XAF`, `EUR`).
+- **Countries** are ISO 3166-1 alpha-3 codes (e.g. `CMR`).
+- **Phone numbers** are E.164 without the leading `+` (e.g.
+  `237699999999`).
+- **Errors** raised by the API throw `SmobilpayApiException`. Match on the
+  `respCode()` in `error()` for programmatic handling — that is the
+  canonical machine identifier per the partner spec. `error()` is empty when
+  the answer has no error envelope, for example a 504 from a gateway.
+- The `x-api-version: 3.0.0` header is attached on every secured
+  request. Override via `SmobilpayConfig.builder().apiVersion(...)` if
+  you need a different protocol shape.
+
+## Collection — cash-out
+
+A `Cashout` item collects funds *out* of the customer's mobile wallet
+into the partner's balance. This is the generic mobile-money collection
+flow.
 
 ```java
-package org.maviance.s3pjavaclient.examples;
-
-import org.maviance.s3pjavaclient.ApiClient;
-import org.maviance.s3pjavaclient.ApiException;
-import org.maviance.s3pjavaclient.api.ConfirmApi;
-import org.maviance.s3pjavaclient.api.MasterdataApi;
-import org.maviance.s3pjavaclient.api.VerifyApi;
-import org.maviance.s3pjavaclient.api.InitiateApi;
-import org.maviance.s3pjavaclient.model.*;
+import org.maviance.smobilpay.SmobilpayClient;
+import org.maviance.smobilpay.SmobilpayConfig;
+import org.maviance.smobilpay.model.*;
 
 import java.util.List;
+import java.util.UUID;
 
-public class CashOutCollectionExample {
-    private static final String separator = "  --  ";
+SmobilpayConfig config = SmobilpayConfig.builder()
+        .baseUrl("https://api.example.invalid")
+        .credentials(publicKey, secretKey)
+        .build();
 
-    // Some sample values - these are not valid identifiers
-    // Cash Out service number -> In this case a msisdn
-    private static final String serviceNumber = "2371122334455";
-    private static final int serviceId = 969873;
+try (SmobilpayClient client = SmobilpayClient.create(config)) {
 
-    // Customer details
-    private static final String phone = "23712345678";
-    private static final String email = "name@example.com";
+    // 1. Discover the cash-out items available for service 999999
+    List<Cashout> cashouts = client.masterdata().cashouts(999999L);
+    Cashout cashout = cashouts.get(0);
 
-    public static void main(String[] args) {
-        ApiClient apiClient = new ApiClient(AccessDetails.BASE_URL, AccessDetails.ACCESS_TOKEN, AccessDetails.ACCESS_SECRET);
-        apiClient.setDebugging(false);
-        ConfirmApi confirmApi = new ConfirmApi(apiClient);
-        InitiateApi initiateApi = new InitiateApi(apiClient);
-        MasterdataApi masterDataApi = new MasterdataApi(apiClient);
+    // 2. Request a quote (amounts are integers in local currency)
+    QuoteResponse quote = client.initiate().quote(
+            new QuoteRequest(500, cashout.payItemId()));
 
-        try {
-        
-            // Retrieve available cash out packages
-            
-            List<Cashout> packages = masterDataApi.cashoutGet(AccessDetails.VERSION, serviceId);
-            
-            // Select the first packages for sake of demonstration
-            Cashout cashout = packages.get(0);
+    // 3. Create a unique reference and store it with your order
+    //    BEFORE you send the payment
+    String trid = UUID.randomUUID().toString();
+    orders.saveTrid(orderId, trid);      // your own persistence
 
-            // Retrieve pricing information by requesting a quote for a set amount for the linked payment item id   
+    // 4. Confirm the collection
+    CollectionRequest request = CollectionRequest.builder(
+                    quote.quoteId(),
+                    "237699999999",          // customer phone (E.164, no leading +)
+                    "customer@example.com")  // customer email
+            .serviceNumber("2371122334455")  // required when service.isReqServiceNumber()
+            .trid(trid)
+            .tag("retail-front-desk")        // optional reporting tag (max 50 chars)
+            .build();
 
-            QuoteRequest quote = new QuoteRequest();
-            quote.setAmount(2000);
-            quote.setPayItemId(cashout.getPayItemId());
-            Quote offer = initiateApi.quotestdPost(AccessDetails.VERSION, quote);
+    CollectionResponse response = client.confirm().collect(request);
+    System.out.println("PTN: " + response.ptn());
+    System.out.println("Status: " + response.status()); // PENDING on x-api-version 3.0.0
 
-            // Finalize by confirming the collection
-            
-            CollectionRequest collection = new CollectionRequest();
-            collection.setCustomerPhonenumber(phone);
-            collection.setCustomerEmailaddress(email);
-            collection.setQuoteId(offer.getQuoteId());
-            collection.setServiceNumber(""+serviceNumber);
-            CollectionResponse payment = confirmApi.collectstdPost(AccessDetails.VERSION, collection);
-
-            // Lookup record in Smobilpay by PTN to retrieve the payment status
-            
-            VerifyApi verifyApi = new VerifyApi(apiClient);
-            List<PaymentStatus> historystds =  verifyApi.verifytxGet(AccessDetails.VERSION, payment.getPtn(), null);
-            if (historystds.size() != 1) {
-            // Should have found exactly one record."
-                System.exit(0);
-            }
-        } catch (ApiException e) {
-            // Add more detailed handling here 
-        }
-
-    }
+    // 5. Poll by PTN until the status is final
+    List<PaymentStatus> statuses =
+            client.verify().verifyTransaction(response.ptn(), null);
+    System.out.println("Current status: " + statuses.get(0).status());
 }
-
 ```
 
-### Product
+If the response to `collect()` is lost, the call times out, or it fails
+with HTTP 408 or 5xx, the payment may still have been executed: look it up
+by its `trid` with `client.verify().verifyTransaction(null, trid)` instead
+of paying again.
+
+The statuses `PENDING`, `DEBITED`, `INPROCESS`, `UNDERINVESTIGATION` and
+`UNKNOWN` are not final, so keep polling `verifyTransaction`. `UNKNOWN`
+stands for a status that this client version does not know yet.
+
+## Collection — bill payment
 
 ```java
-package org.maviance.s3pjavaclient.examples;
+List<Bill> bills = client.initiate().bills("CDE", 4321L, "METER-001");
+Bill bill = bills.get(0);
 
-import org.maviance.s3pjavaclient.ApiClient;
-import org.maviance.s3pjavaclient.ApiException;
-import org.maviance.s3pjavaclient.api.MasterdataApi;
-import org.maviance.s3pjavaclient.api.ConfirmApi;
-import org.maviance.s3pjavaclient.api.InitiateApi;
-import org.maviance.s3pjavaclient.api.VerifyApi;
-import org.maviance.s3pjavaclient.model.*;
+QuoteResponse quote = client.initiate().quote(
+        new QuoteRequest(bill.amountLocalCur().intValueExact(), bill.payItemId()));
 
-import java.util.List;
+CollectionRequest request = CollectionRequest.builder(
+                quote.quoteId(),
+                "237699999999",
+                "customer@example.com")
+        .serviceNumber("METER-001")
+        .customerName("Jane Doe")      // required when service.isReqCustomerName()
+        .build();
 
-public class ProductCollectionExample {
-    private static String separator = "  --  ";
-
-    // Some sample values - these are not valid identifiers
-    private static String serviceNumber = "011234665878";
-    // Product service number
-    private static int serviceId = 888887;
-
-    // Customer details
-    private static String phone = "123754334";
-    private static String email = "name@example.com";
-
-    public static void main(String[] args) {
-        ApiClient apiClient = new ApiClient(AccessDetails.BASE_URL, AccessDetails.ACCESS_TOKEN, AccessDetails.ACCESS_SECRET);
-        apiClient.setDebugging(false);
-        ConfirmApi confirmApi = new ConfirmApi(apiClient);
-        InitiateApi initiateApi = new InitiateApi(apiClient);
-        MasterdataApi masterDataApi = new MasterdataApi(apiClient);
-
-        try {
-            // Retrieve available product packages 
-
-            List<Product> products = masterDataApi.productGet(AccessDetails.VERSION, serviceId);
-            
-            // Select the first product for sake of demonstration
-            
-            Product product = products.get(0);
-
-            // Retrieve pricing information by requesting a quote for a set amount for the linked payment item id   
-
-            QuoteRequest quote = new QuoteRequest();
-            quote.setAmount(product.getAmountLocalCur());
-            quote.setPayItemId(product.getPayItemId());
-
-            Quote offer = initiateApi.quotestdPost(AccessDetails.VERSION, quote);
-
-            // Finalize by confirming the collection
-            
-            CollectionRequest collection = new CollectionRequest();
-            collection.setCustomerPhonenumber(phone);
-            collection.setCustomerEmailaddress(email);
-            collection.setQuoteId(offer.getQuoteId());
-            collection.setServiceNumber(String.valueOf(serviceNumber));
-            CollectionResponse payment = confirmApi.collectstdPost(AccessDetails.VERSION, collection);
-
-            // Lookup record in Smobilpay by PTN to retrieve the payment status
-            
-            VerifyApi verifyApi = new VerifyApi(apiClient);
-            List<PaymentStatus> historystds =  verifyApi.verifytxGet(AccessDetails.VERSION, payment.getPtn(), null);
-            if (historystds.size() != 1) {
-                // Should have found exactly one record."
-                System.exit(0);
-            }
-        } catch (ApiException e) {
-            // add more handling
-        }
-    }
-}
-
-```
-### Non Searchable Bill
-
-```java 
-package org.maviance.s3pjavaclient.examples;
-
-import org.maviance.s3pjavaclient.ApiClient;
-import org.maviance.s3pjavaclient.ApiException;
-import org.maviance.s3pjavaclient.api.ConfirmApi;
-import org.maviance.s3pjavaclient.api.InitiateApi;
-import org.maviance.s3pjavaclient.api.VerifyApi;
-import org.maviance.s3pjavaclient.model.*;
-
-import java.util.List;
-
-public class NonSearchableBillCollectionExample {
-
-    // Some sample values - these are not valid identifiers
-    private static String merchantCode = "ENEO";
-    private static int serviceId = 98999;
-    
-    private static String serviceNumber = "";
-    private static Integer amount = 100;
-
-    // Customer details
-    private static String phone = "653754334";
-    private static String email = "name@example.com";
-    private static String address = "My Street N33";
-    private static String name = "John Doe";
-
-    public static void main(String[] args) {
-        ApiClient apiClient = new ApiClient(AccessDetails.BASE_URL, AccessDetails.ACCESS_TOKEN, AccessDetails.ACCESS_SECRET);
-        apiClient.setDebugging(true);
-        ConfirmApi confirmApi = new ConfirmApi(apiClient);
-        InitiateApi initiateApi = new InitiateApi(apiClient);
-
-        try {
-        
-            // search open bills 
-        
-            List<Bill> bills = initiateApi.billGet(AccessDetails.VERSION, merchantCode, serviceId, serviceNumber);
-            if (bills.isEmpty()) {
-            // Should have found atleast one record."
-                System.exit(0);
-            }
-
-            // Select the first bill for sake of demonstration
-            Bill bill = bills.get(0);
-            
-            // Retrieve pricing information by requesting a quote for a set amount for the linked payment item id   
-            QuoteRequest quote = new QuoteRequest();
-            quote.setAmount(amount);
-            quote.setPayItemId(bill.getPayItemId());
-            Quote offer = initiateApi.quotestdPost(AccessDetails.VERSION, quote);
-
-            // Finalize by confirming the collection
-            CollectionRequest collection = new CollectionRequest();
-            collection.setCustomerPhonenumber(phone);
-            collection.setCustomerEmailaddress(email);
-            collection.setQuoteId(offer.getQuoteId());
-            collection.setServiceNumber(""+serviceNumber);
-            collection.setCustomerAddress(address);
-            collection.setCustomerName(name);
-            CollectionResponse payment = confirmApi.collectstdPost(AccessDetails.VERSION, collection);
-
-            // Lookup record in Smobilpay by PTN to retrieve the payment status
-            VerifyApi verifyApi = new VerifyApi(apiClient);
-            List<PaymentStatus> historystds =  verifyApi.verifytxGet(AccessDetails.VERSION, payment.getPtn(), null);
-            if (historystds.size() != 1) {
-            // Should have found exactly one record."
-                System.exit(0);
-            }
-        } catch (ApiException e) {
-            // add more handling
-        }
-
-    }
-}
+CollectionResponse response = client.confirm().collect(request);
 ```
 
-### Searchable Bill
-```java 
-package org.maviance.s3pjavaclient.examples;
+## Collection — airtime top-up
 
-import org.maviance.s3pjavaclient.ApiClient;
-import org.maviance.s3pjavaclient.ApiException;
-import org.maviance.s3pjavaclient.api.ConfirmApi;
-import org.maviance.s3pjavaclient.api.InitiateApi;
-import org.maviance.s3pjavaclient.api.VerifyApi;
-import org.maviance.s3pjavaclient.model.*;
-
-import java.util.List;
-
-public class SearchableBillCollectionExample {
-
-    // Some sample values - these are not valid identifiers
-    private static String merchantCode = "ENEO";
-    private static int serviceId = 10039;
-    
-    // Service number is the contract number with the merchant
-    private static String serviceNumber = "2021961727";
-
-    // Customer details
-    private static String phone = "698223844";
-    private static String email = "name@example.com";
-
-    public static void main(String[] args) {
-        ApiClient apiClient = new ApiClient(AccessDetails.BASE_URL, AccessDetails.ACCESS_TOKEN, AccessDetails.ACCESS_SECRET);
-        apiClient.setDebugging(false);
-        InitiateApi initiateApi = new InitiateApi(apiClient);
-        ConfirmApi confirmApi = new ConfirmApi(apiClient);
-
-        try {
-            // Retrieve open bills and list them out 
-            List<Bill> bills = initiateApi.billGet(AccessDetails.VERSION, merchantCode, serviceId, serviceNumber);
-            if (bills.isEmpty()) {
-            // Should have found atleast one record."
-                System.exit(0);
-            }
-            
-            // Select the first bill for sake of demonstration
-            Bill bill = bills.get(0);
-
-            // Retrieve pricing information by requesting a quote for a set amount for the linked payment item id   
-
-            QuoteRequest quote = new QuoteRequest();
-            quote.setAmount(bill.getAmountLocalCur());
-            quote.setPayItemId(bill.getPayItemId());
-            Quote offer = initiateApi.quotestdPost(AccessDetails.VERSION, quote);
-
-            // Finalize by confirming the collection
-            CollectionRequest collection = new CollectionRequest();
-            collection.setCustomerPhonenumber(phone);
-            collection.setCustomerEmailaddress(email);
-            collection.setQuoteId(offer.getQuoteId());
-            collection.setServiceNumber(serviceNumber);
-//            collection.setCustomerName("Lowe Florian");
-            CollectionResponse payment = confirmApi.collectstdPost(AccessDetails.VERSION, collection);
-
-            // Lookup record in Smobilpay by PTN to retrieve the payment status
-            VerifyApi verifyApi = new VerifyApi(apiClient);
-            List<PaymentStatus> historystds =  verifyApi.verifytxGet(AccessDetails.VERSION, payment.getPtn(), null);
-            if (historystds.size() != 1) {
-            // Should have found exactly one record."
-                System.exit(0);
-            }
-        } catch (ApiException e) {
-            // add more handling
-        }
-
-    }
-}
-```
-### Subscription
-```java 
-package org.maviance.s3pjavaclient.examples;
-
-import org.maviance.s3pjavaclient.ApiClient;
-import org.maviance.s3pjavaclient.ApiException;
-import org.maviance.s3pjavaclient.api.ConfirmApi;
-import org.maviance.s3pjavaclient.api.InitiateApi;
-import org.maviance.s3pjavaclient.api.VerifyApi;
-import org.maviance.s3pjavaclient.model.*;
-
-import java.util.List;
-
-public class SubscriptionCollectionExample {
-
-    // Some sample values - these are not valid identifiers
-    // customer number - customer identifier in biller's system
-   
-    private static String merchantCode = "SABC";
-    private static int serviceId = 001235485;
-    // Subscription service number
-    private static String serviceNumber = null;
-    // Customer number
-    private static String customerNumber = "0000000999";
-
-    // Customer details
-    private static String phone = "6532548545";
-    private static String email = "name@example.com";
-
-    public static void main(String[] args) {
-        ApiClient apiClient = new ApiClient(AccessDetails.BASE_URL, AccessDetails.ACCESS_TOKEN, AccessDetails.ACCESS_SECRET);
-        apiClient.setDebugging(true);
-        ConfirmApi confirmApi = new ConfirmApi(apiClient);
-        InitiateApi initiateApi = new InitiateApi(apiClient);
-
-        try {
-            // Search subscription package 
-            List<Subscription> subscriptions = initiateApi.subscriptionGet(AccessDetails.VERSION, merchantCode, String.valueOf(serviceId), serviceNumber, customerNumber);
-            if (subscriptions.isEmpty()) {
-            // Should have found atleast one record."
-                System.exit(0);
-            }
-            
-            // Select the first package for sake of demonstration
-
-            Subscription subscription = subscriptions.get(0);
-
-
-            // Retrieve pricing information by requesting a quote for a set amount for the linked payment item id   
-
-            QuoteRequest quote = new QuoteRequest();
-            quote.setAmount(1000);
-            quote.setPayItemId(subscription.getPayItemId());
-            Quote offer = initiateApi.quotestdPost(AccessDetails.VERSION, quote);
-
-            // Finalize by confirming the collection
-
-            CollectionRequest collection = new CollectionRequest();
-            collection.setCustomerNumber(customerNumber);
-            collection.setCustomerPhonenumber(phone);
-            collection.setCustomerEmailaddress(email);
-            collection.setQuoteId(offer.getQuoteId());
-            collection.setServiceNumber(""+serviceNumber);
-            CollectionResponse payment = confirmApi.collectstdPost(AccessDetails.VERSION, collection);
-
-            // Lookup record in Smobilpay by PTN to retrieve the payment status
-            VerifyApi verifyApi = new VerifyApi(apiClient);
-            List<PaymentStatus> historystds =  verifyApi.verifytxGet(AccessDetails.VERSION, payment.getPtn(), null);
-            if (historystds.size() != 1) {
-            // Should have found exactly one record."
-                System.exit(0);
-            }
-        } catch (ApiException e) {
-            // add more handling here
-        }
-
-    }
-}
-
-```
-### Top Up 
 ```java
-package org.maviance.s3pjavaclient.examples;
+List<Topup> topups = client.masterdata().topups(serviceId);
+Topup topup = topups.get(0);
 
-import org.maviance.s3pjavaclient.ApiClient;
-import org.maviance.s3pjavaclient.ApiException;
-import org.maviance.s3pjavaclient.api.ConfirmApi;
-import org.maviance.s3pjavaclient.api.InitiateApi;
-import org.maviance.s3pjavaclient.api.VerifyApi;
-import org.maviance.s3pjavaclient.api.MasterdataApi;
-import org.maviance.s3pjavaclient.model.*;
+// FIXED-amount top-ups quote at the catalog price; CUSTOM-amount top-ups
+// take any integer in the local currency.
+int amount = topup.amountLocalCur() != null
+        ? topup.amountLocalCur().intValueExact()
+        : 500;
 
-import java.util.List;
+QuoteResponse quote = client.initiate().quote(
+        new QuoteRequest(amount, topup.payItemId()));
 
-public class TopupCollectionExample {
-    private static String separator = "  --  ";
+CollectionRequest request = CollectionRequest.builder(
+                quote.quoteId(),
+                "237699999999",
+                "customer@example.com")
+        .serviceNumber("237699999999")   // recipient MSISDN
+        .build();
 
-    // Some sample values - these are not valid identifiers
-
-    private static int serviceId = 9998878;
-
-    // Top up service number
-    private static String serviceNumber = "987987987";
-
-    // Customer details
-    private static String phone = "698223844";
-    private static String email = "name@example.com";
-
-    public static void main(String[] args) {
-        ApiClient apiClient = new ApiClient(AccessDetails.BASE_URL, AccessDetails.ACCESS_TOKEN, AccessDetails.ACCESS_SECRET);
-        apiClient.setDebugging(false);
-        ConfirmApi confirmApi = new ConfirmApi(apiClient);
-        MasterdataApi masterdataApi = new MasterdataApi(apiClient);
-        InitiateApi initiateApi = new InitiateApi(apiClient);
-
-        try {
-            // Retrieve available topup packages 
-
-            List<Topup> topups = masterdataApi.topupGet(AccessDetails.VERSION, serviceId);
-
-            // Select the first top up package for sake of demonstration
-
-            int indexOfTopup = 0;
-            Topup topup = topups.get(indexOfTopup);
-            if (topup.getAmountType() == Topup.AmountTypeEnum.CUSTOM) {
-                //you must set the amount;
-                final int topUpAmount = 100;
-                topup.setAmountLocalCur(topUpAmount);
-            }
-
-            // Retrieve pricing information by requesting a quote for a set amount for the linked payment item id   
-
-            QuoteRequest quote = new QuoteRequest();
-            quote.setAmount(topup.getAmountLocalCur());
-            quote.setPayItemId(topup.getPayItemId());
-            Quote offer = initiateApi.quotestdPost(AccessDetails.VERSION, quote);
-
-            // Finalize by confirming the collection
-            
-            CollectionRequest collection = new CollectionRequest();
-            collection.setCustomerPhonenumber(phone);
-            collection.setCustomerEmailaddress(email);
-            collection.setQuoteId(offer.getQuoteId());
-            collection.setServiceNumber(""+serviceNumber);
-            collection.setCustomerName("Lowe Florian");
-            CollectionResponse payment = confirmApi.collectstdPost(AccessDetails.VERSION, collection);
-
-            // Lookup record in Smobilpay by PTN to retrieve the payment status
-            VerifyApi verifyApi = new VerifyApi(apiClient);
-            List<PaymentStatus> historystds =  verifyApi.verifytxGet(AccessDetails.VERSION, payment.getPtn(), null);
-            if (historystds.size() != 1) {
-            // Should have found exactly one record."
-                System.exit(0);
-            }
-        } catch (ApiException e) {
-             // add more handling here
-        }
-
-    }
-}
-
+CollectionResponse response = client.confirm().collect(request);
 ```
-### Voucher
+
+## Collection — voucher purchase
+
+For services of type `VOUCHER` the digital code is delivered on
+`CollectionResponse.pin()` once the collection succeeds.
+
 ```java
-package org.maviance.s3pjavaclient.examples;
+List<Product> vouchers = client.masterdata().vouchers(serviceId);
+Product voucher = vouchers.get(0);
 
-import org.maviance.s3pjavaclient.ApiClient;
-import org.maviance.s3pjavaclient.ApiException;
-import org.maviance.s3pjavaclient.api.ConfirmApi;
-import org.maviance.s3pjavaclient.api.InitiateApi;
-import org.maviance.s3pjavaclient.api.MasterdataApi;
-import org.maviance.s3pjavaclient.api.VerifyApi;
-import org.maviance.s3pjavaclient.model.*;
+QuoteResponse quote = client.initiate().quote(
+        new QuoteRequest(voucher.amountLocalCur().intValueExact(), voucher.payItemId()));
 
-import java.util.List;
+CollectionResponse response = client.confirm().collect(
+        CollectionRequest.builder(quote.quoteId(), customerPhone, customerEmail)
+                .build());
 
-public class VoucherCollectionExample {
-    private static String separator = "  --  ";
+String redemptionPin = response.pin();
+```
 
-    private static int serviceId = 2000;
+## Collection — product purchase
 
-    // Voucher service number
-    private static String serviceNumber = "00000123456";
+Generic products work like vouchers but do not return a redemption PIN:
 
-    // Customer details
-    private static String phone = "653754334";
-    private static String email = "name@example.com";
+```java
+List<Product> products = client.masterdata().products(serviceId);
+Product product = products.get(0);
 
-    public static void main(String[] args) {
-        ApiClient apiClient = new ApiClient(AccessDetails.BASE_URL, AccessDetails.ACCESS_TOKEN, AccessDetails.ACCESS_SECRET);
-        apiClient.setDebugging(true);
-        apiClient.setDebugging(false);
-        ConfirmApi confirmApi = new ConfirmApi(apiClient);
-        MasterdataApi masterdataApi = new MasterdataApi(apiClient);
-        InitiateApi initiateApi = new InitiateApi(apiClient);
+QuoteResponse quote = client.initiate().quote(
+        new QuoteRequest(product.amountLocalCur().intValueExact(), product.payItemId()));
 
-        try {
-            // Retrieve available voucher packages 
-            List<Product> products = masterdataApi.voucherGet(AccessDetails.VERSION, serviceId);
+CollectionResponse response = client.confirm().collect(
+        CollectionRequest.builder(quote.quoteId(), customerPhone, customerEmail)
+                .build());
+```
 
-            // Select the first top up package for sake of demonstration
+## Collection — subscription top-up
 
-            Product voucher = products.get(0);
-            //set the voucher amount.
-            voucher.setAmountLocalCur(1000);
+Subscriptions (e.g. pay-TV like Canal+) are looked up by *either*
+`serviceNumber` *or* `customerNumber` — pass one and leave the other
+`null`. The returned list may contain several `Subscription` items
+representing different renewal options for the same customer; pick one
+and quote against its `payItemId`.
 
-            // Retrieve pricing information by requesting a quote for a set amount for the linked payment item id   
+```java
+List<Subscription> subs = client.initiate().subscriptions(
+        "CANALPLUS",
+        4321L,
+        "DECODER-001234",   // serviceNumber
+        null);              // customerNumber (or vice versa)
+Subscription sub = subs.get(0);
 
-            QuoteRequest quote = new QuoteRequest();
-            quote.setAmount(voucher.getAmountLocalCur());
-            quote.setPayItemId(voucher.getPayItemId());
-            Quote offer = initiateApi.quotestdPost(AccessDetails.VERSION, quote);
+QuoteResponse quote = client.initiate().quote(
+        new QuoteRequest(sub.amountLocalCur().intValueExact(), sub.payItemId()));
 
-            // Finalize by confirming the collection
-            
-            CollectionRequest collection = new CollectionRequest();
-            collection.setCustomerPhonenumber(phone);
-            collection.setCustomerEmailaddress(email);
-            collection.setQuoteId(offer.getQuoteId());
-            collection.setServiceNumber(""+serviceNumber);
+CollectionRequest request = CollectionRequest.builder(
+                quote.quoteId(),
+                "237699999999",
+                "customer@example.com")
+        .serviceNumber("DECODER-001234")
+        .customerName(sub.customerName())
+        .build();
 
-            CollectionResponse payment = confirmApi.collectstdPost(AccessDetails.VERSION, collection);
+CollectionResponse response = client.confirm().collect(request);
+```
 
-            // Lookup record in Smobilpay by PTN to retrieve the payment status
-            VerifyApi verifyApi = new VerifyApi(apiClient);
-            List<PaymentStatus> historystds =  verifyApi.verifytxGet(AccessDetails.VERSION, payment.getPtn(), null);
-            if (historystds.size() != 1) {
-            // Should have found exactly one record."
-                System.exit(0);
-            }
-        } catch (ApiException e) {
-            // add more handling
-        }
+## Disbursement — cash-in
 
+A `Cashin` item pays funds *into* a recipient's mobile wallet from the
+partner's balance. It goes through the same `/v2/collectstd` endpoint
+as collections — same `CollectionRequest`, same `CollectionResponse`.
+
+```java
+List<Cashin> cashins = client.masterdata().cashins(serviceId);
+Cashin cashin = cashins.get(0);
+
+QuoteResponse quote = client.initiate().quote(
+        new QuoteRequest(10_000, cashin.payItemId()));
+
+CollectionRequest request = CollectionRequest.builder(
+                quote.quoteId(),
+                "237699999999",          // recipient phone
+                "recipient@example.com")
+        .serviceNumber("237699999999")   // recipient MSISDN
+        .trid("PAYOUT-2026-05-02-0001")
+        .build();
+
+CollectionResponse response = client.confirm().collect(request);
+```
+
+## Pre-payment verification
+
+For services that report `isVerifiable: true`, you can verify a service
+number before quoting:
+
+```java
+boolean valid = client.accountValidation()
+        .verifyServiceNumber("ENEO", 1234L, "01234567");
+```
+
+## Catalog discovery
+
+Most integrations cache the catalog and refresh it on a schedule:
+
+```java
+List<Merchant> merchants = client.masterdata().merchants();
+List<Service>  services  = client.masterdata().services();
+```
+
+The `Service` record tells you which flow applies (cash-out, bill,
+top-up, voucher, product, subscription, cash-in) via its `type()` and
+which optional `CollectionRequest` fields the merchant requires via the
+`isReq*` boolean flags.
+
+## Account and ping utilities
+
+```java
+// Liveness check + protocol/version handshake.
+Ping pong = client.verify().ping();
+
+// Aggregator-level account info: balance, currency, daily limits.
+Account account = client.verify().account();
+```
+
+## Historical lookups
+
+Search by **exactly one** of:
+
+```java
+client.verify().historyByPtn("PTN-202605020800001");
+client.verify().historyByTrid("ORDER-2026-05-02-0001");
+client.verify().historyByDateRange(
+        LocalDate.parse("2026-05-01"),
+        LocalDate.parse("2026-05-31"));
+```
+
+Combinations are rejected by the server with an error envelope.
+
+## Error handling
+
+```java
+import org.maviance.smobilpay.SmobilpayApiException;
+import org.maviance.smobilpay.SmobilpayAuthException;
+
+try {
+    QuoteResponse quote = client.initiate().quote(request);
+} catch (SmobilpayAuthException e) {
+    // OAuth 2.0 token issuance failed — bad credentials, etc.
+    log.error("Auth failed: status={}, oauthError={}", e.httpStatus(), e.oauthError());
+} catch (SmobilpayApiException e) {
+    // API returned a non-2xx with the standard Error envelope
+    e.error().ifPresent(err ->
+        log.error("API error: respCode={}, devMsg={}, link={}",
+                err.respCode(), err.devMsg(), err.link()));
+    if (e.httpStatus() == 498) {
+        // Quote expired — re-quote and retry
     }
 }
-
 ```
 
-### A) Run Example in Command Line
-Let's consider that we have the version 3.0.2 of the api.
-As example, we can run the file **Check.java** checks to see if the server is up and running nolly
+The full Smobilpay error catalog (the `respCode` → meaning mapping) is
+delivered to partners during onboarding.
 
-Execute:
+## Configuration reference
+
+| Option              | Default   | Notes                                              |
+|---------------------|-----------|----------------------------------------------------|
+| `baseUrl`           | required  | Issued during onboarding; must be https (see below) |
+| `credentials`       | required  | `publicKey` / `secretKey` pair                     |
+| `apiVersion`        | `3.0.0`   | Value sent as `x-api-version` header               |
+| `requestTimeout`    | `30s`     | For each API or token call, response body included |
+| `tokenRefreshSkew`  | `30s`     | Mint a fresh token this far ahead of expiry        |
+
+The base URL must be an absolute https URL without user info, query or
+fragment. Plain http is accepted only for `localhost`, `127.0.0.1` and
+`[::1]`. Anything else throws `IllegalArgumentException`.
+
+To use a custom `HttpClient` (proxies, custom SSL, etc.). It must not
+follow redirects, which is the JDK default:
+
+```java
+HttpClient http = HttpClient.newBuilder()
+        .proxy(ProxySelector.of(new InetSocketAddress("proxy", 3128)))
+        .build();
+SmobilpayClient client = SmobilpayClient.create(config, http);
 ```
-javac -cp ".;lib/s3p-java-client-1.0.0.jar" Check.java
+
+## Onboarding
+
+Base URL, partner credentials (`publicKey` / `secretKey`), callback URL
+registration, and the full error catalog are issued during partner
+onboarding. They are intentionally not published in the spec or this
+README — contact your partner support channel to obtain them.
+
+## Development
+
+Build:
+
+```bash
+./gradlew build
 ```
-This will generate a file **Check.class** which contains the byte code to run in the next step.
 
-#### Step 2: Run
+Run tests + coverage gate (80% instruction coverage):
 
-Execute:
-```
-java -cp ".;lib/s3p-java-client-1.0.0.jar" Check
+```bash
+./gradlew check
 ```
 
-###B) Run in a project
-This is the simplest approach for running an example file. 
-1. Copy the `s3p_java_client_project` folder into your project.
-2. You can now use the classes in the library as shown in the `docs` folder
+Coverage report: `build/reports/jacoco/test/html/index.html`.
 
-## Documentation for Authentication
+Generate Javadoc HTML (requires a full JDK with the `javadoc` tool —
+not just a JRE):
 
-The authentication process is handled by the library. All you have to do is provide the BASE_URL, ACCESS_TOKEN and ACCESS_SECRET as shown in the example above 
+```bash
+./gradlew javadoc                       # HTML at build/docs/javadoc
+./gradlew build -PenableJavadocJar=true # also bundles the -javadoc.jar artifact
+```
 
+Publish to local Maven cache:
 
+```bash
+./gradlew publishToMavenLocal
+```
+
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for
+the full text.
