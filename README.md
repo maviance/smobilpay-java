@@ -155,9 +155,10 @@ service number, customer number, …) become required for that service.
 - **Countries** are ISO 3166-1 alpha-3 codes (e.g. `CMR`).
 - **Phone numbers** are E.164 without the leading `+` (e.g.
   `237699999999`).
-- **Errors** raised by the API throw `SmobilpayApiException`. Match on
-  `error().get().respCode()` for programmatic handling — that is the
-  canonical machine identifier per the partner spec.
+- **Errors** raised by the API throw `SmobilpayApiException`. Match on the
+  `respCode()` in `error()` for programmatic handling — that is the
+  canonical machine identifier per the partner spec. `error()` is empty when
+  the answer has no error envelope, for example a 504 from a gateway.
 - The `x-api-version: 3.0.0` header is attached on every secured
   request. Override via `SmobilpayConfig.builder().apiVersion(...)` if
   you need a different protocol shape.
