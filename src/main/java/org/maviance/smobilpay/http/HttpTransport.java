@@ -17,6 +17,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 /**
@@ -73,13 +77,35 @@ public final class HttpTransport {
                 .build(), type);
     }
 
+    /**
+     * Sends a request and reads the complete response within {@code timeout}.
+     *
+     * <p>{@link HttpRequest.Builder#timeout} stops counting once the response
+     * headers arrive, so on its own it lets a stalled body block forever. On a
+     * timeout or an interrupt the exchange is cancelled and its connection closed.
+     */
+    public static HttpResponse<String> send(HttpClient httpClient, HttpRequest request, Duration timeout)
+            throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<String>> exchange =
+                httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try {
+            return exchange.get(TimeUnit.NANOSECONDS.convert(timeout), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            throw new HttpTimeoutException("no complete response");
+        } catch (ExecutionException e) {
+            throw e.getCause() instanceof IOException io ? io : new IOException(e.getCause());
+        } finally {
+            exchange.cancel(true); // no effect once the exchange is complete
+        }
+    }
+
     /** Raw send (no auth header). Used by the OAuth token manager. */
     public HttpResponse<String> sendRaw(HttpRequest request) {
         try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            return send(httpClient, request, config.requestTimeout());
         } catch (HttpTimeoutException e) {
             // Covers both connect timeouts (HttpConnectTimeoutException) and
-            // response timeouts. Surface as a typed subtype so callers can
+            // response timeouts, body included. Surface as a typed subtype so callers can
             // distinguish a timeout from other transport failures.
             Duration timeout = config.requestTimeout();
             throw new SmobilpayTimeoutException(

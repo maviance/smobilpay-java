@@ -6,6 +6,7 @@ import org.maviance.smobilpay.SmobilpayAuthException;
 import org.maviance.smobilpay.SmobilpayConfig;
 import org.maviance.smobilpay.SmobilpayException;
 import org.maviance.smobilpay.SmobilpayTimeoutException;
+import org.maviance.smobilpay.http.HttpTransport;
 
 import java.io.IOException;
 import java.net.URI;
@@ -104,9 +105,9 @@ public final class OAuth2TokenManager {
 
         HttpResponse<String> resp;
         try {
-            resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            resp = HttpTransport.send(httpClient, request, config.requestTimeout());
         } catch (HttpTimeoutException e) {
-            // Covers connect and response timeouts on the token endpoint. Surface
+            // Covers connect and response timeouts (body included) on the token endpoint. Surface
             // as the same typed subtype as API-call timeouts so a single
             // catch (SmobilpayTimeoutException) covers every timeout source.
             throw new SmobilpayTimeoutException(

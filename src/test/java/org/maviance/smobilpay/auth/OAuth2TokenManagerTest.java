@@ -11,6 +11,10 @@ import org.maviance.smobilpay.SmobilpayException;
 import org.maviance.smobilpay.SmobilpayTimeoutException;
 import org.maviance.smobilpay.http.JsonMapper;
 
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -18,6 +22,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -229,6 +236,39 @@ class OAuth2TokenManagerTest {
                 .isInstanceOf(SmobilpayException.class)
                 .satisfies(t -> assertThat(((SmobilpayTimeoutException) t).timeout())
                         .isEqualTo(Duration.ofMillis(500)));
+    }
+
+    @Test
+    void stalledTokenBodyTimesOutAndClosesTheConnection() throws Exception {
+        // The server sends headers and one byte of the body, then nothing more.
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            CompletableFuture<Boolean> closedByClient = CompletableFuture.supplyAsync(() -> {
+                try (Socket socket = server.accept()) {
+                    socket.setSoTimeout(10_000);
+                    InputStream in = socket.getInputStream();
+                    socket.getOutputStream().write(
+                            "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{".getBytes(StandardCharsets.US_ASCII));
+                    in.transferTo(java.io.OutputStream.nullOutputStream());
+                    return true;
+                } catch (java.net.SocketTimeoutException e) {
+                    return false;
+                } catch (java.io.IOException e) {
+                    return true; // connection reset by the client
+                }
+            });
+            SmobilpayConfig shortTimeout = SmobilpayConfig.builder()
+                    .baseUrl("http://127.0.0.1:" + server.getLocalPort())
+                    .credentials(PUBLIC_KEY, SECRET_KEY)
+                    .requestTimeout(Duration.ofMillis(500))
+                    .build();
+            OAuth2TokenManager manager = new OAuth2TokenManager(httpClient, mapper, shortTimeout);
+
+            assertThat(CompletableFuture.supplyAsync(manager::accessToken))
+                    .failsWithin(Duration.ofSeconds(5))
+                    .withThrowableOfType(ExecutionException.class)
+                    .withCauseInstanceOf(SmobilpayTimeoutException.class);
+            assertThat(closedByClient.get(5, TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     @Test

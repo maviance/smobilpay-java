@@ -136,6 +136,31 @@ class HttpTransportTest extends WireMockTestBase {
     }
 
     @Test
+    void timeoutCoversTheResponseBody() {
+        SmobilpayConfig shortTimeout = SmobilpayConfig.builder()
+                .baseUrl("http://localhost:" + wireMock.port())
+                .credentials(PUBLIC_KEY, SECRET_KEY)
+                .requestTimeout(Duration.ofMillis(500))
+                .build();
+
+        try (SmobilpayClient shortClient = SmobilpayClient.create(shortTimeout)) {
+            shortClient.tokens().refresh();
+
+            // Headers arrive at once, the body trickles in over 3s.
+            wireMock.stubFor(get(urlEqualTo("/v2/ping"))
+                    .willReturn(aResponse().withStatus(200)
+                            .withHeader("Content-Type", "application/json")
+                            .withBody("{\"version\":\"3.0.0\",\"nonce\":\"abc\",\"key\":\"def\"}")
+                            .withChunkedDribbleDelay(30, 3000)));
+
+            assertThatThrownBy(() -> shortClient.verify().ping())
+                    .isInstanceOf(SmobilpayTimeoutException.class)
+                    .satisfies(t -> assertThat(((SmobilpayTimeoutException) t).timeout())
+                            .isEqualTo(Duration.ofMillis(500)));
+        }
+    }
+
+    @Test
     void wrapsMalformedResponseBody() {
         wireMock.stubFor(get(urlEqualTo("/v2/ping"))
                 .willReturn(aResponse().withStatus(200)
