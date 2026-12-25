@@ -102,9 +102,10 @@ class ConfirmApiTest extends WireMockTestBase {
                 .isEqualTo(OffsetDateTime.parse("2026-05-02T08:34:12Z"));
     }
 
-    @Test
-    void collectReadsStatusItDoesNotKnow() {
-        stubCollect("{\"ptn\":\"PTN-1\",\"status\":\"SOMETHING_NEW\"}");
+    @ParameterizedTest
+    @ValueSource(strings = {"SOMETHING_NEW", "3"})
+    void collectReadsStatusItDoesNotKnow(String status) {
+        stubCollect("{\"ptn\":\"PTN-1\",\"status\":\"" + status + "\"}");
 
         CollectionResponse response = client.confirm().collect(anyRequest());
 

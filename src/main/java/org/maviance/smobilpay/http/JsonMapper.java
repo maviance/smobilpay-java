@@ -31,6 +31,8 @@ public final class JsonMapper {
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
                 // Only affects enums that mark a @JsonEnumDefaultValue; the others stay strict.
                 .enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE)
+                // Otherwise Jackson takes a status "3" as the fourth constant, SUCCESS.
+                .enable(DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
                 .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     }
 }
